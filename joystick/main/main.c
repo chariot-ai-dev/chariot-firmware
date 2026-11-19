@@ -85,6 +85,13 @@ static void led_update(const joy_out_t *o, uint32_t now)
     if (o->flags & JOY_F_FAULT) { ws2812_set(blink ? 255 : 0, 0, 0); return; }
     if (o->flags & JOY_F_MODE_REJECTED) { ws2812_set(blink ? 200 : 0, blink ? 200 : 0, blink ? 200 : 0); return; }
     if (o->flags & JOY_F_ZEROING) { ws2812_set(20, 20, 20); return; }
+    bool r5f_fresh = g_r5f_ms && now - g_r5f_ms < 1000;
+    if (r5f_fresh && (g_r5f.state & (JOY_S_REMOTE_STOP | JOY_S_ESTOP_OPEN))) {   /* chair stopped from outside */
+        ws2812_set(blink ? 200 : 40, 0, blink ? 200 : 40); return;
+    }
+    if (r5f_fresh && (o->flags & JOY_F_GRIP) && (g_r5f.state & JOY_S_NEED_NEUTRAL) && blink) {
+        ws2812_set(0, 0, 0); return;                                          /* blink: let go of the stick */
+    }
     int div = (o->flags & JOY_F_GRIP) ? 1 : 8;          /* dim while the hand is off the grip */
     const uint8_t *c = col[o->mode % 3];
     ws2812_set((uint8_t)(c[0] / div), (uint8_t)(c[1] / div), (uint8_t)(c[2] / div));

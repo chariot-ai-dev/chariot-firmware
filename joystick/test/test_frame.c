@@ -31,14 +31,14 @@ static void state_roundtrip(void)
 static void status_roundtrip(void)
 {
     uint8_t buf[JOY_STATUS_FRAME_BYTES];
-    joy_status_t s = { .last_seq = 42, .state = JOY_S_ACTIVE | JOY_S_OVERVOLT }, d;
+    joy_status_t s = { .last_seq = 42, .state = JOY_S_ACTIVE | JOY_S_OVERVOLT | JOY_S_REMOTE_STOP }, d;
     CHECK(joy_encode_status(&s, buf) == 10);
     joy_parser_t p; joy_parser_init(&p);
     int type = 0;
     for (size_t i = 0; i < sizeof buf; i++) type = joy_parser_push(&p, buf[i]);
     CHECK(type == JOY_TYPE_STATUS);
     CHECK(joy_decode_status(joy_parser_payload(&p), joy_parser_len(&p), &d) == 0);
-    CHECK(d.last_seq == 42 && d.state == (JOY_S_ACTIVE | JOY_S_OVERVOLT));
+    CHECK(d.last_seq == 42 && d.state == (JOY_S_ACTIVE | JOY_S_OVERVOLT | JOY_S_REMOTE_STOP));
 }
 
 static int feed(joy_parser_t *p, const uint8_t *b, size_t n, int *frames)

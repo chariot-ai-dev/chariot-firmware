@@ -60,4 +60,6 @@ the matrix is plausible, `cal save`, release the grip: the LED turns from red to
 ## LED
 
 FORWARD green, BACK amber, PIVOT blue; dim while the hand is off the grip; red blinking =
-fault or not calibrated; dim white = zeroing; white flashing = mode change refused.
+fault or not calibrated; dim white = zeroing; white flashing = mode change refused;
+magenta blinking = the chair is stopped from outside (e-stop, ELRS / GCS / Linux HOLD: release,
+neutral, re-grip); mode colour blinking while gripped = the R5F waits for 300 ms of neutral.

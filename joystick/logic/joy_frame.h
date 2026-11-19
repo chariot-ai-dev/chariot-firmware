@@ -19,7 +19,8 @@ enum { JOY_F_GRIP = 1u << 0, JOY_F_ARMED = 1u << 1, JOY_F_FAULT = 1u << 2, JOY_F
 enum { JOY_MODE_FORWARD = 0, JOY_MODE_BACK = 1, JOY_MODE_PIVOT = 2 };
 enum { JOY_FAULT_NONE = 0, JOY_FAULT_SAT_A, JOY_FAULT_SAT_B, JOY_FAULT_STALE_A, JOY_FAULT_STALE_B,
        JOY_FAULT_NOISE_A, JOY_FAULT_NOISE_B, JOY_FAULT_ZERO_RANGE, JOY_FAULT_NO_CAL, JOY_FAULT_BOOT };
-enum { JOY_S_ACTIVE = 1u << 0, JOY_S_ESTOP_OPEN = 1u << 1, JOY_S_HOLD = 1u << 2, JOY_S_OVERVOLT = 1u << 3 };
+enum { JOY_S_ACTIVE = 1u << 0, JOY_S_ESTOP_OPEN = 1u << 1, JOY_S_HOLD = 1u << 2, JOY_S_OVERVOLT = 1u << 3,
+       JOY_S_NEED_NEUTRAL = 1u << 4, JOY_S_REMOTE_STOP = 1u << 5 };
 
 typedef struct {
     uint8_t seq, flags, mode, fault;
