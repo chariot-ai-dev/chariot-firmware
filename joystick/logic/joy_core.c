@@ -174,7 +174,8 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
             c->mode = (uint8_t)((c->mode + 1) % 3);
             c->neutral_since = now_ms;
         } else {
-            c->reject_until = now_ms + JOY_MODE_REJECT_MS;
+            c->rejected = true;
+            c->rejected_at = now_ms;
         }
     }
     if (c->mode != JOY_MODE_FORWARD && neutral && neutral_ms >= JOY_MODE_RETURN_MS) {
@@ -182,12 +183,14 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
         c->neutral_since = now_ms;
     }
 
+    if (now_ms - c->rejected_at >= JOY_MODE_REJECT_MS) c->rejected = false;
+
     /* outputs */
     o->fx = fx; o->fy = fy; o->mag = mag; o->mode = c->mode; o->fault = c->fault;
     o->flags = (uint8_t)((grip ? JOY_F_GRIP : 0) | (c->armed ? JOY_F_ARMED : 0) |
                          (c->fault != JOY_FAULT_NONE ? JOY_F_FAULT : 0) |
                          (c->cal.valid ? JOY_F_CALIBRATED : 0) | (zeroing ? JOY_F_ZEROING : 0) |
-                         ((int32_t)(c->reject_until - now_ms) > 0 ? JOY_F_MODE_REJECTED : 0) |
+                         (c->rejected ? JOY_F_MODE_REJECTED : 0) |
                          (mag > JOY_OVERLOAD_N ? JOY_F_OVERLOAD : 0));
     o->age_ms = newest_age > 255 ? 255 : (uint8_t)newest_age;
     if (grip && c->armed && c->fault == JOY_FAULT_NONE && !stale)

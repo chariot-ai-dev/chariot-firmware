@@ -429,6 +429,25 @@ static void old_sample_faults_after_30_ms_across_the_wrap(void)
     }
 }
 
+static void mode_rejected_ends_after_a_second_at_any_uptime(void)
+{
+    const uint32_t t0s[] = { 0, 0x7FFFF000u, 0x80000000u, 0xC0000000u, 0u - 3000u };
+    for (int i = 0; i < 5; i++) {
+        sim_t s; sim_init(&s, true); s.t0 = t0s[i]; arm(&s);
+        joy_out_t o = sim_run(&s, 100);
+        CHECK(!(o.flags & JOY_F_MODE_REJECTED));              /* nothing was refused yet */
+        s.grip = true; s.fx = 8;
+        press(&s, &o);
+        CHECK(o.flags & JOY_F_MODE_REJECTED);
+        o = sim_run(&s, JOY_MODE_REJECT_MS);
+        CHECK(!(o.flags & JOY_F_MODE_REJECTED));
+        s.t0 += 0x80000000u;                                  /* 24.8 days later */
+        for (int ch = 0; ch < 2; ch++) joy_core_sample(&s.c, ch, cell_raw(ch, 8, 0, 0), s.t0 + s.t);
+        joy_core_step(&s.c, s.t0 + s.t, true, false, &o);
+        CHECK(!(o.flags & JOY_F_MODE_REJECTED));
+    }
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
@@ -465,6 +484,7 @@ int main(void)
     RUN(sample_just_ahead_of_the_step_is_fresh);
     RUN(sample_far_ahead_of_the_step_faults);
     RUN(old_sample_faults_after_30_ms_across_the_wrap);
+    RUN(mode_rejected_ends_after_a_second_at_any_uptime);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }
