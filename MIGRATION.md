@@ -123,8 +123,40 @@ An independent review of the stick found more, all from the import; items 5 to 1
 
 Evidence for items 5 to 10 (pascal, 2026-12-29): the new tests fail before each fix. 27 frame checks and 17,214 core checks
 pass in 50 runs at each of `-O0`, `-O1`, `-O2`, `-O3` and `-Os` (gcc, ASan and UBSan). The target build succeeds with 0
-warnings; `wc_joystick.bin` is 237,856 bytes. Untested: the console and NVS code in `main/`, and all thresholds with real
-cells, a real HX711 and a real hand. Check the noise, the settling and the flat limit (`JOY_FLAT_N`) on the first build.
+warnings; `wc_joystick.bin` is 237,856 bytes.
+
+A review of items 5 to 10, and the real layout of the cells, led to items 11 to 17.
+
+11. **Changed: the cells are 60 degrees apart, not 30** (told by the owner, not yet measured). Only tests, simulator, comments and
+    README assumed 30; the force computation uses the fitted matrix and did not change. A calibration with the cells less than
+    45 degrees apart is refused, so one of the old layout gives NO_CAL, and the console says why.
+12. **Fixed: item 5 cut the output during ordinary steering**, 7.5 times a minute in simulated normal driving. The rule is replaced:
+    abrupt step of one cell alone, or raw 0. See the README. Simulated, before and after, 60 degrees, 40 min per row:
+
+    | | before | after |
+    |---|---|---|
+    | normal driving, cuts per minute | 7.5 | 0.1 |
+    | brisk driving | 10.5 | 0.2 |
+    | tremor 5 Hz, 1.5 N | 18.3 | 0.6 |
+    | rough ground 8 Hz, 2 N | 169 | 0.5 |
+    | very steady hand (0.02 N), false faults | 14 | 0 |
+    | rough ground 30 Hz, 5 N, false faults | 0 | 4 |
+    | sudden loss at 8 N, longest wrong output | 0 ms | 0 ms |
+    | loss over 50 / 200 ms | 0 / 0 ms | 190 / 300 ms |
+    | loss over 500 / 1000 ms | 4880 / 4810 ms | 650 / 1070 ms |
+    | cell stuck at +12 N | 4970 ms | 10 ms |
+    | dead input with noise of 1500 counts | 4880 ms | 0 ms |
+    | both cells lost, zeros +2 / -2 N | 4980 ms | 260 ms |
+
+13. **Fixed: both cells lost** steered with no hand on the stick if the zeros were off, and the chair drove again when contact returned.
+14. **Fixed: weights wrong by a common factor of 2** were accepted. The rated output (`JOY_CELL_MVV`) is assumed, not read from a label yet.
+    A refused fit names the points that may be bad.
+15. **Fixed: gripping while pulling back counted as neutral** in the receiver (110 of 3000 simulated grips, now 0). GRIP is reported only
+    from real neutral on. The frame format is unchanged, but GRIP = 0 can now also mean "closed, not neutral yet".
+16. **Added: `log on`** prints every raw sample; the README lists what to record.
+17. Items 5 and 8 above describe the earlier rule and limits; where they differ, the README is right.
+
+Untested: the console, log and NVS code in `main/`, and all thresholds with real cells, a real HX711 and a real hand.
 
 ### Not tested
 
