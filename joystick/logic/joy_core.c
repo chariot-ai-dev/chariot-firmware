@@ -5,6 +5,7 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
+#include <stdlib.h>
 #include <string.h>
 
 static float cell_scale(const joy_cal_t *cal, int ch) /* N per count of one cell */
@@ -13,11 +14,14 @@ static float cell_scale(const joy_cal_t *cal, int ch) /* N per count of one cell
     return sqrtf(a * a + b * b);
 }
 
-bool joy_cal_finite(const joy_cal_t *cal)
+bool joy_cal_usable(const joy_cal_t *cal)
 {
-    for (int ch = 0; ch < JOY_NCH; ch++)     /* a finite scale implies a finite matrix column */
-        if (!isfinite(cell_scale(cal, ch)) || !isfinite(cal->zero0[ch])) return false;
-    return true;
+    float a = cell_scale(cal, 0), b = cell_scale(cal, 1);     /* a finite scale implies a finite matrix column */
+    if (!isfinite(a) || !isfinite(b) || !isfinite(cal->zero0[0]) || !isfinite(cal->zero0[1])) return false;
+    if (a < JOY_CAL_MIN_SCALE || b < JOY_CAL_MIN_SCALE) return false;
+    /* |sin| of the angle between the columns, which is also the angle between the cells */
+    float s = fabsf(cal->m[0][0] / a * (cal->m[1][1] / b) - cal->m[0][1] / b * (cal->m[1][0] / a));
+    return s >= JOY_CAL_MIN_SIN;
 }
 
 static void force(const joy_cal_t *cal, float d0, float d1, float *fx, float *fy)   /* counts -> N */
@@ -36,7 +40,7 @@ void joy_core_init(joy_core_t *c)
 void joy_core_set_cal(joy_core_t *c, const joy_cal_t *cal)
 {
     c->cal = *cal;
-    if (!joy_cal_finite(cal)) c->cal.valid = false;   /* NaN passes every plausibility check: treat as absent */
+    if (!joy_cal_usable(cal)) c->cal.valid = false;   /* NaN passes every plausibility check, 0 never drives */
     c->armed = false;
     c->zero_valid = false;
 }
@@ -69,6 +73,25 @@ void joy_core_sample(joy_core_t *c, int ch, int32_t raw, uint32_t t_ms)
     c->win[ch][c->win_i[ch]] = raw;
     c->win_i[ch] = (c->win_i[ch] + 1) % JOY_ZERO_WINDOW;
     if (c->win_n[ch] < JOY_ZERO_WINDOW) c->win_n[ch]++;
+}
+
+bool joy_core_window(const joy_core_t *c, float mean[JOY_NCH], float *pp)
+{
+    bool full = true;
+    *pp = 0;
+    for (int ch = 0; ch < JOY_NCH; ch++) {
+        double s = 0; int32_t lo = c->win[ch][0], hi = lo;
+        int n = c->win_n[ch];
+        for (int i = 0; i < n; i++) {
+            int32_t v = c->win[ch][i]; s += v;
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+        }
+        mean[ch] = n ? (float)(s / n) : 0;
+        if (n && (float)(hi - lo) > *pp) *pp = (float)(hi - lo);
+        if (n < JOY_ZERO_WINDOW) full = false;
+    }
+    return full;
 }
 
 /* zero capture: both windows full, stable, within range of the factory zero */
@@ -211,31 +234,88 @@ void joy_calfit_init(joy_calfit_t *f) { memset(f, 0, sizeof *f); }
 int joy_calfit_add(joy_calfit_t *f, float ra, float rb, float force_n, float dir_deg)
 {
     if (!isfinite(ra) || !isfinite(rb) || !isfinite(force_n) || !isfinite(dir_deg)) return -1;
+    if (force_n < JOY_CAL_MIN_N || force_n > JOY_CAL_MAX_N) return -2;
+    if (f->n >= JOY_CAL_MAX_POINTS) return -3;
+    dir_deg = fmodf(dir_deg, 360.0f);
+    if (dir_deg < 0) dir_deg += 360.0f;
     double th = dir_deg * M_PI / 180.0;
     double F[2] = { force_n * cos(th), force_n * sin(th) }, r[2] = { ra, rb };
     for (int i = 0; i < 2; i++)
         for (int j = 0; j < 2; j++) { f->srr[i][j] += r[i] * r[j]; f->sfr[i][j] += F[i] * r[j]; }
+    memcpy(f->r[f->n], r, sizeof r);
+    memcpy(f->F[f->n], F, sizeof F);
     f->n++;
     int seen = 0;
-    for (int k = 0; k < f->ndirs; k++) if (fabsf(f->dirs_deg[k] - dir_deg) < 1.0f) seen = 1;
-    if (!seen && f->ndirs < 16) f->dirs_deg[f->ndirs++] = dir_deg;
+    for (int k = 0; k < f->ndirs; k++) {
+        float d = fabsf(f->dirs_deg[k] - dir_deg);
+        if (d < 1.0f || d > 359.0f) seen = 1;
+    }
+    if (!seen) f->dirs_deg[f->ndirs++] = dir_deg;
     return 0;
+}
+
+static bool dirs_surround(const joy_calfit_t *f)   /* no gap between neighbours above JOY_CAL_MAX_GAP_DEG */
+{
+    for (int i = 0; i < f->ndirs; i++) {
+        float gap = 360.0f;
+        for (int k = 0; k < f->ndirs; k++) {
+            float d = f->dirs_deg[k] - f->dirs_deg[i];
+            if (d < 0) d += 360.0f;
+            if (k != i && d < gap) gap = d;
+        }
+        if (gap > JOY_CAL_MAX_GAP_DEG) return false;
+    }
+    return true;
 }
 
 int joy_calfit_solve(const joy_calfit_t *f, float m[2][2])
 {
     if (f->ndirs < JOY_CAL_MIN_POINTS) return -1;
+    if (!dirs_surround(f)) return -2;
     double a = f->srr[0][0], b = f->srr[0][1], c = f->srr[1][0], d = f->srr[1][1];
     double det = a * d - b * c, tr = a + d;
     if (tr <= 0 || det / (tr * tr) < 1e-4) return -2;         /* directions too similar */
     double inv[2][2] = { { d / det, -b / det }, { -c / det, a / det } };
-    float r[2][2];
+    joy_cal_t cal = { .valid = true };
     for (int i = 0; i < 2; i++)
         for (int j = 0; j < 2; j++) {
             double v = f->sfr[i][0] * inv[0][j] + f->sfr[i][1] * inv[1][j];
             if (!(fabs(v) <= FLT_MAX)) return -3;             /* NaN, or not a float */
-            r[i][j] = (float)v;
+            cal.m[i][j] = (float)v;
         }
-    memcpy(m, r, sizeof r);                                   /* m is written only on success */
+    double worst = 0, largest = 0;
+    for (int k = 0; k < f->n; k++) {
+        const double *r = f->r[k], *F = f->F[k];
+        worst = fmax(worst, hypot(cal.m[0][0] * r[0] + cal.m[0][1] * r[1] - F[0],
+                                  cal.m[1][0] * r[0] + cal.m[1][1] * r[1] - F[1]));
+        largest = fmax(largest, hypot(F[0], F[1]));
+    }
+    if (!(worst <= JOY_CAL_RESIDUAL * largest)) return -4;
+    if (!joy_cal_usable(&cal)) return -3;
+    memcpy(m, cal.m, sizeof cal.m);                           /* m is written only on success */
     return 0;
+}
+
+int joy_calfit_finish(const joy_calfit_t *f, const float zero0[2], joy_cal_t *cal)
+{
+    cal->valid = false;                      /* a failed fit must not leave an older one to be saved */
+    int r = joy_calfit_solve(f, cal->m);
+    if (r) return r;
+    cal->zero0[0] = zero0[0]; cal->zero0[1] = zero0[1];
+    cal->valid = true;
+    return 0;
+}
+
+bool joy_calfit_steady(float ra, float rb, float pp)
+{
+    return pp < JOY_CAL_STEADY_FRAC * sqrtf(ra * ra + rb * rb);
+}
+
+bool joy_parse_num(const char *s, float *v)
+{
+    char *end;
+    float x = strtof(s, &end);
+    if (end == s || *end || !isfinite(x)) return false;
+    *v = x;
+    return true;
 }

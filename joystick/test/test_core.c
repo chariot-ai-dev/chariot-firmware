@@ -361,12 +361,11 @@ static void calibration_fit_refuses_a_non_finite_matrix(void)
 {
     for (int k = 0; k < 4; k++) {
         joy_calfit_t f; joy_calfit_init(&f);
-        float force = k < 3 ? 9.81f : 3e38f;                  /* k = 3: finite points, the matrix overflows */
         for (int i = 0; i < 4; i++) {
             double th = i * M_PI / 2;
-            CHECK(joy_calfit_add(&f, (float)cos(th), (float)cos(th - M_PI / 6), force, 90.0f * i) == 0);
+            CHECK(joy_calfit_add(&f, (float)cos(th), (float)cos(th - M_PI / 6), 9.81f, 90.0f * i) == 0);
         }
-        if (k < 3) f.sfr[0][0] = BAD[k];
+        f.sfr[0][0] = k < 3 ? BAD[k] : 1e300;                 /* k = 3: finite sums, the matrix overflows */
         float m[2][2] = { { 1, 2 }, { 3, 4 } };
         CHECK(joy_calfit_solve(&f, m) == -3);
         CHECK(m[0][0] == 1 && m[0][1] == 2 && m[1][0] == 3 && m[1][1] == 4);  /* an earlier fit is not damaged */
@@ -505,6 +504,130 @@ static void zero_tracking_has_a_total_bound(void)
     }
 }
 
+/* true reading (counts) of the simulated cells for a force F towards deg */
+static void cal_reading(double F, double deg, float r[2])
+{
+    for (int ch = 0; ch < 2; ch++) r[ch] = (float)(K_COUNTS_PER_N * F * cos((deg - ANG[ch]) * M_PI / 180.0));
+}
+
+/* fit of n points: the force really pulls towards real[i], the operator typed typed[i] and typed_n[i] */
+static int fit_points(int n, const float *real, const float *typed, const float *typed_n, float m[2][2])
+{
+    joy_calfit_t f; joy_calfit_init(&f);
+    for (int i = 0; i < n; i++) {
+        float r[2]; cal_reading(9.81, real[i], r);
+        CHECK(joy_calfit_add(&f, r[0], r[1], typed_n ? typed_n[i] : 9.81f, typed[i]) == 0);
+    }
+    return joy_calfit_solve(&f, m);
+}
+
+static void calibration_refuses_useless_weights(void)
+{
+    joy_calfit_t f; joy_calfit_init(&f);
+    const float bad[] = { 0, -9.81f, 0.0098f, JOY_DEADBAND_N * 0.99f, 98.1f };  /* 0 g, 1 kg typed as 1, 10 kg */
+    for (int i = 0; i < 5; i++) CHECK(joy_calfit_add(&f, 1e6f, 8e5f, bad[i], 0) < 0);
+    CHECK(f.n == 0 && f.ndirs == 0);
+    CHECK(joy_calfit_add(&f, 1e6f, 8e5f, 2.0f * 9.80665f, 0) == 0);   /* a 2 kg weight is fine */
+}
+
+static void calibration_directions_must_surround_the_stick(void)
+{
+    float m[2][2];
+    const float same[] = { 0, 360, 90, 180 }, neg[] = { -90, 270, 0, 180 }, near[] = { 0, 2, 4, 6 },
+                half[] = { 0, 60, 120, 180 }, quarters[] = { 0, 90, 180, 270 }, rough[] = { 5, 85, 184, 266 };
+    CHECK(fit_points(4, same, same, NULL, m) == -1);          /* 0 and 360 are one direction */
+    CHECK(fit_points(4, neg, neg, NULL, m) == -1);
+    CHECK(fit_points(4, near, near, NULL, m) == -2);
+    CHECK(fit_points(4, half, half, NULL, m) == -2);
+    CHECK(fit_points(4, quarters, quarters, NULL, m) == 0);
+    CHECK(fit_points(4, rough, rough, NULL, m) == 0);
+}
+
+static void calibration_points_must_agree(void)
+{
+    float m[2][2];
+    const float d4[] = { 0, 90, 180, 270 };
+    const float d8[] = { 0, 45, 90, 135, 180, 225, 270, 315 };
+    for (int a = 0; a < 8; a++)                               /* any two of the eight directions swapped */
+        for (int b = a + 1; b < 8; b++) {
+            float t[8]; memcpy(t, d8, sizeof t);
+            t[a] = d8[b]; t[b] = d8[a];
+            CHECK(fit_points(8, d8, t, NULL, m) == -4);
+        }
+    for (int a = 0; a < 4; a++) {                             /* one weight wrong by a factor of 2 or 5 */
+        float w[4] = { 9.81f, 9.81f, 9.81f, 9.81f };
+        w[a] = 9.81f / 5; CHECK(fit_points(4, d4, d4, w, m) == -4);
+        w[a] = 9.81f / 2; CHECK(fit_points(4, d4, d4, w, m) == -4);
+    }
+    for (int k = 0; k < 256; k++) {                           /* strings off by +-5 deg are accepted */
+        float t[8];
+        for (int i = 0; i < 8; i++) t[i] = d8[i] + ((k >> i) & 1 ? 5.0f : -5.0f);
+        CHECK(fit_points(8, d8, t, NULL, m) == 0);
+        if (k < 16) CHECK(fit_points(4, d4, (float[]){ d4[0] + ((k & 1) ? 5 : -5), d4[1] + ((k & 2) ? 5 : -5),
+                                     d4[2] + ((k & 4) ? 5 : -5), d4[3] + ((k & 8) ? 5 : -5) }, NULL, m) == 0);
+    }
+}
+
+static void useless_stored_calibration_never_arms(void)
+{
+    for (int k = 0; k < 4; k++) {
+        joy_cal_t cal = true_cal();
+        if (k == 0) memset(cal.m, 0, sizeof cal.m);                                    /* fitted from 0 g */
+        if (k == 1) { cal.m[0][1] = -cal.m[0][0]; cal.m[1][1] = -cal.m[1][0]; }        /* cells parallel */
+        if (k == 2) cal.m[0][1] = cal.m[1][1] = 0;                                     /* cell B ignored */
+        if (k == 3) for (int i = 0; i < 4; i++) cal.m[i / 2][i % 2] *= 0.01f;          /* never leaves the deadband */
+        sim_t s; sim_init(&s, false); joy_core_set_cal(&s.c, &cal);
+        joy_out_t o = sim_run(&s, 2000);
+        CHECK(o.fault == JOY_FAULT_NO_CAL);
+        CHECK(!(o.flags & JOY_F_ARMED));
+    }
+}
+
+static void failed_fit_leaves_nothing_to_save(void)
+{
+    joy_calfit_t f; joy_calfit_init(&f);
+    const float zero0[2] = { 12000, -8000 };
+    joy_cal_t cal = { 0 };
+    for (int i = 0; i < 4; i++) {
+        float r[2]; cal_reading(9.81, 90.0 * i, r);
+        joy_calfit_add(&f, r[0], r[1], 9.81f, 90.0f * i);
+    }
+    CHECK(joy_calfit_finish(&f, zero0, &cal) == 0);
+    CHECK(cal.valid && cal.zero0[0] == 12000 && cal.zero0[1] == -8000);
+    joy_calfit_init(&f);
+    CHECK(joy_calfit_finish(&f, zero0, &cal) == -1);
+    CHECK(!cal.valid);
+}
+
+static void calibration_window_must_be_full_and_steady(void)
+{
+    sim_t s; sim_init(&s, false);
+    float zero[2], r[2], pp0, pp;
+    sim_run(&s, 500);
+    CHECK(!joy_core_window(&s.c, zero, &pp0));                /* half a second only */
+    sim_run(&s, 1000);
+    CHECK(joy_core_window(&s.c, zero, &pp0));
+    CHECK_NEAR(zero[0], Z0[0], 1); CHECK_NEAR(zero[1], Z0[1], 1);
+    s.fx = 9.81;
+    for (int i = 0; i < 12; i++) {                            /* the weight arrived i * 0.1 s ago */
+        sim_run(&s, 100);
+        CHECK(joy_core_window(&s.c, r, &pp));
+        CHECK(joy_calfit_steady(r[0] - zero[0], r[1] - zero[1], pp) == (i >= 9));
+    }
+    CHECK(!joy_calfit_steady(1e5f, 8e4f, NAN));
+    CHECK(!joy_calfit_steady(0, 0, 2));
+}
+
+static void numbers_are_parsed_strictly(void)
+{
+    const char *bad[] = { "", "abc", "10x", "1000g", "1,5", "nan", "inf", "-inf", "1e999", "--5" };
+    float v = 7;
+    for (int i = 0; i < 10; i++) CHECK(!joy_parse_num(bad[i], &v));
+    CHECK(v == 7);
+    CHECK(joy_parse_num("-90", &v) && v == -90);
+    CHECK(joy_parse_num("1000.5", &v) && v == 1000.5f);
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
@@ -545,6 +668,13 @@ int main(void)
     RUN(frozen_cell_does_not_arm_while_released);
     RUN(rearming_after_a_fault_needs_a_new_second_of_data);
     RUN(zero_tracking_has_a_total_bound);
+    RUN(calibration_refuses_useless_weights);
+    RUN(calibration_directions_must_surround_the_stick);
+    RUN(calibration_points_must_agree);
+    RUN(useless_stored_calibration_never_arms);
+    RUN(failed_fit_leaves_nothing_to_save);
+    RUN(calibration_window_must_be_full_and_steady);
+    RUN(numbers_are_parsed_strictly);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }

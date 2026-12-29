@@ -30,8 +30,8 @@ make -C test test                        # host tests, no hardware
 * Faults latch until the grip is released AND a new zero is captured (1 s of stable, unloaded
   readings within 10 % FS of the factory zero): saturation (open bridge / burn-out resistor),
   implausible jumps (> 5 N between samples, 3 in a row), a frozen value (40 identical samples),
-  a stale channel, zero out of range, no calibration. A calibration with a non-finite value counts
-  as none, and a non-finite computed force also reports NO_CAL.
+  a stale channel, zero out of range, no calibration. A calibration that is not usable (a
+  non-finite value, a zero or near-singular matrix) counts as none, and a non-finite computed force also reports NO_CAL.
 * Slow zero tracking (tau 10 s) only while the grip is released and the residual force is
   below 0.5 N, and never more than 1 N from the captured zero: a load that was tracked and then
   goes away leaves less than the deadband.
@@ -50,14 +50,21 @@ stream on [div] | off    text copy of every div-th frame
 raw                      mean raw counts of the last second
 cal begin                stick unloaded, grip released: record the zero
 cal add <deg> <grams>    hang a weight pulling towards <deg> (0 = forward, 90 = right)
-cal fit                  least-squares matrix, needs >= 4 directions (use 8: every 45 deg)
+cal fit                  least-squares matrix, needs >= 4 directions around the stick (use 8: every 45 deg)
 cal save | show | clear  store in NVS / print / erase (erase disarms)
 ```
 
 Calibration procedure: clamp the chair or the stick, `cal begin`, then for each of 8 directions
 (0, 45, ..., 315 deg) hang a known weight (e.g. 1000 g) on a string over a pulley so it pulls
-the grip horizontally in that direction and type `cal add <deg> 1000`; `cal fit`, check that
-the matrix is plausible, `cal save`, release the grip: the LED turns from red to the mode colour.
+the grip horizontally in that direction, wait a second until it hangs still and type
+`cal add <deg> 1000`; `cal fit`, `cal save`, release the grip: the LED turns from red to the mode
+colour. A point is refused if the reading is not steady or the weight is below 153 g or above
+2.4 kg; the fit is refused if the directions leave a gap above 120 deg or a point misses it by more
+than 15 % of the largest force.
+
+**Then check the signs by hand**: push forward and right, and read `status`: fx > 0, then fy > 0.
+The fit cannot see an error that all points share: with 4 directions, 0 and 180 swapped is a clean
+mirror image; so is every direction turned by the same angle, or every weight wrong by the same factor.
 
 ## LED
 

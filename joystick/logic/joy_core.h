@@ -17,7 +17,7 @@ typedef struct {
     float zero0[JOY_NCH];   /* factory zero (counts) recorded at calibration */
     bool valid;
 } joy_cal_t;
-bool joy_cal_finite(const joy_cal_t *cal);  /* matrix, its N-per-count scale and factory zero */
+bool joy_cal_usable(const joy_cal_t *cal);  /* finite, not (near) singular, not too small to drive */
 
 typedef struct {
     /* outputs, ready for the frame */
@@ -49,8 +49,10 @@ typedef struct {
 } joy_core_t;
 
 void joy_core_init(joy_core_t *c);
-void joy_core_set_cal(joy_core_t *c, const joy_cal_t *cal);   /* a non-finite cal counts as none: NO_CAL */
+void joy_core_set_cal(joy_core_t *c, const joy_cal_t *cal);   /* an unusable cal counts as none: NO_CAL */
 void joy_core_sample(joy_core_t *c, int ch, int32_t raw, uint32_t t_ms);
+/* mean and largest peak-to-peak (counts) of the last JOY_ZERO_WINDOW samples; false = not that many yet */
+bool joy_core_window(const joy_core_t *c, float mean[JOY_NCH], float *pp);
 void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button_pressed, joy_out_t *out);
 
 /* shaping + mode mapping (exposed for tests): force vector -> throttle/steering */
@@ -60,10 +62,16 @@ void joy_shape(float fx, float fy, uint8_t mode, float *throttle, float *steerin
 typedef struct {
     double srr[2][2], sfr[2][2];
     int n;
-    float dirs_deg[16]; int ndirs;
+    float dirs_deg[JOY_CAL_MAX_POINTS]; int ndirs;  /* 0..360 */
+    double r[JOY_CAL_MAX_POINTS][2], F[JOY_CAL_MAX_POINTS][2];  /* the points, for the residuals */
 } joy_calfit_t;
 void joy_calfit_init(joy_calfit_t *f);
-int  joy_calfit_add(joy_calfit_t *f, float r_a, float r_b, float force_n, float dir_deg); /* 0 ok, <0 not finite: point refused */
-int  joy_calfit_solve(const joy_calfit_t *f, float m[2][2]); /* 0 ok, <0 not enough / ill-conditioned / not finite */
+int  joy_calfit_add(joy_calfit_t *f, float r_a, float r_b, float force_n, float dir_deg); /* 0 ok, <0 point refused:
+                          * -1 not finite, -2 force outside JOY_CAL_MIN_N..MAX_N, -3 too many points */
+int  joy_calfit_solve(const joy_calfit_t *f, float m[2][2]); /* 0 ok; m is written only then
+                          * -1 not enough directions, -2 too similar, -3 matrix not usable, -4 the points disagree */
+int  joy_calfit_finish(const joy_calfit_t *f, const float zero0[2], joy_cal_t *cal); /* solve; cal->valid only on success */
+bool joy_calfit_steady(float r_a, float r_b, float pp); /* pp is small against the response r to the weight */
+bool joy_parse_num(const char *s, float *v);  /* the whole string is a finite number; v is written only then */
 
 #endif

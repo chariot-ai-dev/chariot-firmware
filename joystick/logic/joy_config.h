@@ -36,5 +36,14 @@
 #define JOY_BUTTON_DEBOUNCE  3        /* consecutive equal 10 ms samples */
 
 #define JOY_CAL_MIN_POINTS   4        /* calibration needs >= 4 loaded directions */
+#define JOY_CAL_MAX_POINTS   16       /* two rounds of the recommended 8 */
+#define JOY_CAL_MAX_GAP_DEG  120.0f   /* largest gap between neighbouring directions: the minimum plan is every 90, + 30 */
+#define JOY_CAL_MIN_N        JOY_DEADBAND_N  /* a lighter weight would not even move the chair (0 g, kg typed as g) */
+#define JOY_CAL_MAX_N        JOY_OVERLOAD_N  /* beyond the end stops */
+#define JOY_CAL_STEADY_FRAC  0.05f    /* peak-to-peak of the window / response to the weight: bounds the error of the mean */
+#define JOY_CAL_RESIDUAL     0.15f    /* a point may miss the fit by this part of the largest force: strings off by
+                                       * 5 deg cost up to 13 %, two of the 8 directions swapped at least 70 % */
+#define JOY_CAL_MIN_SIN      0.26f    /* cells at least 15 deg apart: half of the 30 as built */
+#define JOY_CAL_MIN_SCALE    (JOY_CELL_FS_N / JOY_SAT_LIMIT)  /* N per count: a smaller one saturates below the cell's full scale */
 
 #endif
