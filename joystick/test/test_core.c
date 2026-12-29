@@ -371,7 +371,7 @@ static void calibration_fit_refuses_a_non_finite_matrix(void)
             double th = i * M_PI / 2;
             CHECK(joy_calfit_add(&f, (float)cos(th), (float)cos(th - ANG[1] * M_PI / 180), 9.81f, 90.0f * i) == 0);
         }
-        f.sfr[0][0] = k < 3 ? BAD[k] : 1e300;                 /* k = 3: finite sums, the matrix overflows */
+        f.F[0][0] = k < 3 ? BAD[k] : 1e300;                 /* k = 3: finite sums, the matrix overflows */
         float m[2][2] = { { 1, 2 }, { 3, 4 } };
         CHECK(joy_calfit_solve(&f, m) == -3);
         CHECK(m[0][0] == 1 && m[0][1] == 2 && m[1][0] == 3 && m[1][1] == 4);  /* an earlier fit is not damaged */
@@ -577,12 +577,14 @@ static void calibration_points_must_agree(void)
 
 static void useless_stored_calibration_never_arms(void)
 {
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 6; k++) {
         joy_cal_t cal = true_cal();
         if (k == 0) memset(cal.m, 0, sizeof cal.m);                                    /* fitted from 0 g */
         if (k == 1) { cal.m[0][1] = -cal.m[0][0]; cal.m[1][1] = -cal.m[1][0]; }        /* cells parallel */
         if (k == 2) cal.m[0][1] = cal.m[1][1] = 0;                                     /* cell B ignored */
         if (k == 3) for (int i = 0; i < 4; i++) cal.m[i / 2][i % 2] *= 0.01f;          /* never leaves the deadband */
+        if (k == 4) for (int i = 0; i < 4; i++) cal.m[i / 2][i % 2] *= 2;              /* 1000 g typed as 2000 */
+        if (k == 5) for (int i = 0; i < 4; i++) cal.m[i / 2][i % 2] *= 0.5f;
         sim_t s; sim_init(&s, false); joy_core_set_cal(&s.c, &cal);
         joy_out_t o = sim_run(&s, 2000);
         CHECK(o.fault == JOY_FAULT_NO_CAL);
@@ -1051,6 +1053,50 @@ static void returning_contact_does_not_hold_the_dead_level(void)
             }
 }
 
+static void calibration_scale_must_fit_the_cells(void)
+{
+    const float d8[] = { 0, 45, 90, 135, 180, 225, 270, 315 };
+    for (int ang = 60; ang <= 120; ang += 30)
+        for (int i = 0; i < 7; i++) {                         /* every weight wrong by the same factor */
+            const float k[] = { 0.2f, 0.5f, 0.8f, 1, 1.2f, 2, 2.2f };
+            ANG[1] = ang;
+            float w[8], m[2][2]; for (int j = 0; j < 8; j++) w[j] = 9.81f * k[i];
+            CHECK(fit_points(8, d8, d8, w, m) == (i >= 2 && i <= 4 ? 0 : -5));
+        }
+    ANG[1] = 60;
+    joy_cal_t cal = true_cal();
+    for (int ch = 0; ch < 2; ch++) CHECK_NEAR(joy_cal_mvv(&cal, ch), 1e5 * JOY_CELL_FS_N / 2147484, 0.001);
+}
+
+/* the index of the only suspect, -1 none, -2 several; *has: is `bad` one of them */
+static int suspects(int n, const float *real, const float *typed, const float *w, int bad, bool *has)
+{
+    joy_calfit_t f; joy_calfit_init(&f);
+    for (int i = 0; i < n; i++) { float r[2]; cal_reading(9.81, real[i], r); joy_calfit_add(&f, r[0], r[1], w[i], typed[i]); }
+    int res = -1; *has = false;
+    for (int i = 0; i < n; i++)
+        if (joy_calfit_agrees_without(&f, i)) { res = res == -1 ? i : -2; *has |= i == bad; }
+    return res;
+}
+
+static void bad_calibration_point_is_named(void)
+{
+    const float d8[] = { 0, 45, 90, 135, 180, 225, 270, 315 };
+    float m[2][2]; bool has;
+    for (int k = 0; k < 8; k++) {
+        float w[8], t[8]; for (int i = 0; i < 8; i++) { w[i] = 9.81f; t[i] = d8[i] + (i % 3 - 1) * 2.0f; }
+        CHECK(suspects(8, d8, t, w, k, &has) == -2);          /* nothing wrong: every point can go */
+        w[k] = 9.81f * 2; CHECK(fit_points(8, d8, t, w, m) == -4); CHECK(suspects(8, d8, t, w, k, &has) == k);
+        w[k] = 9.81f / 2; CHECK(fit_points(8, d8, t, w, m) == -4); CHECK(suspects(8, d8, t, w, k, &has) == k);
+        w[k] = 9.81f; t[k] += 180; CHECK(fit_points(8, d8, t, w, m) == -4); CHECK(suspects(8, d8, t, w, k, &has) == k);
+        t[k] += 180 + 45.0f; CHECK(suspects(8, d8, t, w, k, &has) == k);
+    }
+    for (int k = 0; k < 4; k++) {                             /* 4 points: the bad one is among those named */
+        const float d4[] = { 0, 90, 180, 270 }; float w[4] = { 9.81f, 9.81f, 9.81f, 9.81f };
+        w[k] *= 2; suspects(4, d4, d4, w, k, &has); CHECK(has);
+    }
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
@@ -1112,6 +1158,8 @@ int main(void)
     RUN(both_cells_lost_faults);
     RUN(dead_inputs_do_not_arm);
     RUN(returning_contact_does_not_hold_the_dead_level);
+    RUN(calibration_scale_must_fit_the_cells);
+    RUN(bad_calibration_point_is_named);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }

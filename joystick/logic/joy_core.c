@@ -22,12 +22,25 @@ float joy_cal_angle(const joy_cal_t *cal)
     return (float)(asin(fmin(s, 1)) * 180.0 / M_PI);
 }
 
+float joy_cal_mvv(const joy_cal_t *cal, int ch)
+{
+    /* the matrix gives N of force per count; the cell itself sees sin(angle) of that */
+    float n_per_count = cell_scale(cal, ch) * sinf(joy_cal_angle(cal) * (float)(M_PI / 180.0));
+    return JOY_CELL_FS_N / n_per_count / JOY_COUNTS_PER_MVV;
+}
+
+static bool mvv_ok(const joy_cal_t *cal)
+{
+    for (int ch = 0; ch < JOY_NCH; ch++)
+        if (!(fabsf(joy_cal_mvv(cal, ch) / JOY_CELL_MVV - 1) <= JOY_CELL_MVV_TOL)) return false;
+    return true;
+}
+
 bool joy_cal_usable(const joy_cal_t *cal)
 {
     float a = cell_scale(cal, 0), b = cell_scale(cal, 1);     /* a finite scale implies a finite matrix column */
     if (!isfinite(a) || !isfinite(b) || !isfinite(cal->zero0[0]) || !isfinite(cal->zero0[1])) return false;
-    if (a < JOY_CAL_MIN_SCALE || b < JOY_CAL_MIN_SCALE) return false;
-    return joy_cal_angle(cal) >= JOY_CAL_MIN_ANGLE;
+    return joy_cal_angle(cal) >= JOY_CAL_MIN_ANGLE && mvv_ok(cal);   /* NaN (a column of zeros) is not >= */
 }
 
 static void force(const joy_cal_t *cal, float d0, float d1, float *fx, float *fy)   /* counts -> N */
@@ -354,8 +367,6 @@ int joy_calfit_add(joy_calfit_t *f, float ra, float rb, float force_n, float dir
     if (dir_deg < 0) dir_deg += 360.0f;
     double th = dir_deg * M_PI / 180.0;
     double F[2] = { force_n * cos(th), force_n * sin(th) }, r[2] = { ra, rb };
-    for (int i = 0; i < 2; i++)
-        for (int j = 0; j < 2; j++) { f->srr[i][j] += r[i] * r[j]; f->sfr[i][j] += F[i] * r[j]; }
     memcpy(f->r[f->n], r, sizeof r);
     memcpy(f->F[f->n], F, sizeof F);
     f->n++;
@@ -382,30 +393,67 @@ static bool dirs_surround(const joy_calfit_t *f)   /* no gap between neighbours 
     return true;
 }
 
-int joy_calfit_solve(const joy_calfit_t *f, float m[2][2])
+/* fit through all points except `skip` (-1 = through all). False: no plane through them */
+static bool fit(const joy_calfit_t *f, int skip, float m[2][2])
 {
-    if (f->ndirs < JOY_CAL_MIN_POINTS) return -1;
-    if (!dirs_surround(f)) return -2;
-    double a = f->srr[0][0], b = f->srr[0][1], c = f->srr[1][0], d = f->srr[1][1];
+    double srr[2][2] = { 0 }, sfr[2][2] = { 0 };
+    for (int k = 0; k < f->n; k++)
+        for (int i = 0; i < 2 && k != skip; i++)
+            for (int j = 0; j < 2; j++) {
+                srr[i][j] += f->r[k][i] * f->r[k][j];
+                sfr[i][j] += f->F[k][i] * f->r[k][j];
+            }
+    double a = srr[0][0], b = srr[0][1], c = srr[1][0], d = srr[1][1];
     double det = a * d - b * c, tr = a + d;
-    if (tr <= 0 || det / (tr * tr) < 1e-4) return -2;         /* directions too similar */
+    if (tr <= 0 || det / (tr * tr) < 1e-4) return false;      /* directions too similar */
     double inv[2][2] = { { d / det, -b / det }, { -c / det, a / det } };
-    joy_cal_t cal = { .valid = true };
     for (int i = 0; i < 2; i++)
         for (int j = 0; j < 2; j++) {
-            double v = f->sfr[i][0] * inv[0][j] + f->sfr[i][1] * inv[1][j];
-            if (!(fabs(v) <= FLT_MAX)) return -3;             /* NaN, or not a float */
-            cal.m[i][j] = (float)v;
+            double v = sfr[i][0] * inv[0][j] + sfr[i][1] * inv[1][j];
+            m[i][j] = fabs(v) <= FLT_MAX ? (float)v : NAN;    /* NaN, or not a float */
         }
+    return true;
+}
+
+static double miss(const joy_calfit_t *f, int k, float m[2][2])
+{
+    const double *r = f->r[k], *F = f->F[k];
+    return hypot(m[0][0] * r[0] + m[0][1] * r[1] - F[0], m[1][0] * r[0] + m[1][1] * r[1] - F[1]);
+}
+
+static bool points_agree(const joy_calfit_t *f, int skip, float m[2][2])
+{
     double worst = 0, largest = 0;
     for (int k = 0; k < f->n; k++) {
-        const double *r = f->r[k], *F = f->F[k];
-        worst = fmax(worst, hypot(cal.m[0][0] * r[0] + cal.m[0][1] * r[1] - F[0],
-                                  cal.m[1][0] * r[0] + cal.m[1][1] * r[1] - F[1]));
-        largest = fmax(largest, hypot(F[0], F[1]));
+        if (k == skip) continue;
+        double e = miss(f, k, m);
+        if (!isfinite(e)) return false;
+        worst = fmax(worst, e);
+        largest = fmax(largest, hypot(f->F[k][0], f->F[k][1]));
     }
-    if (!(worst <= JOY_CAL_RESIDUAL * largest)) return -4;
-    if (!joy_cal_usable(&cal)) return -3;
+    return worst <= JOY_CAL_RESIDUAL * largest;
+}
+
+float joy_calfit_miss(const joy_calfit_t *f, int i)
+{
+    float m[2][2];
+    return i >= 0 && i < f->n && fit(f, -1, m) ? (float)miss(f, i, m) : NAN;
+}
+
+bool joy_calfit_agrees_without(const joy_calfit_t *f, int i)
+{
+    float m[2][2];
+    return fit(f, i, m) && points_agree(f, i, m);
+}
+
+int joy_calfit_solve(const joy_calfit_t *f, float m[2][2])
+{
+    joy_cal_t cal = { .valid = true };
+    if (f->ndirs < JOY_CAL_MIN_POINTS) return -1;
+    if (!dirs_surround(f) || !fit(f, -1, cal.m)) return -2;
+    for (int i = 0; i < 4; i++) if (!isfinite(cal.m[i / 2][i % 2])) return -3;
+    if (!points_agree(f, -1, cal.m)) return -4;
+    if (!joy_cal_usable(&cal)) return joy_cal_angle(&cal) >= JOY_CAL_MIN_ANGLE && !mvv_ok(&cal) ? -5 : -3;
     memcpy(m, cal.m, sizeof cal.m);                           /* m is written only on success */
     return 0;
 }

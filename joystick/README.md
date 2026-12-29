@@ -80,11 +80,17 @@ the grip horizontally in that direction, wait a second until it hangs still and 
 `cal add <deg> 1000`; `cal fit`, `cal save`, release the grip: the LED turns from red to the mode
 colour. A point is refused if the reading is not steady or the weight is below 153 g or above
 2.4 kg; the fit is refused if the directions leave a gap above 120 deg or a point misses it by more
-than 15 % of the largest force.
+than 15 % of the largest force; then every point is listed with its miss, and the one without which the
+others agree is marked (with only 4 directions more than one can be marked).
+
+The fit also compares each cell with its rated output, `JOY_CELL_MVV` in `joy_config.h`. It is refused
+outside +-40 %, so all weights wrong by a factor of 2 are found, by less than 1.4 not. **The value is
+assumed (1.0 mV/V for 2 kg): set it from the label of the cells before the first calibration.** `cal show`
+prints the measured mV/V and the angle between the cells: compare them with the label and the drawing.
 
 **Then check the signs by hand**: push forward and right, and read `status`: fx > 0, then fy > 0.
 The fit cannot see an error that all points share: with 4 directions, 0 and 180 swapped is a clean
-mirror image; so is every direction turned by the same angle, or every weight wrong by the same factor.
+mirror image; so is every direction turned by the same angle.
 
 ## LED
 

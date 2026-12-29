@@ -69,6 +69,8 @@
                                        * 5 deg cost up to 13 %, two of the 8 directions swapped at least 70 % */
 #define JOY_CELL_ANGLE_DEG   60.0f    /* between the two cells, as told by the owner; not measured yet */
 #define JOY_CAL_MIN_ANGLE    45.0f    /* a calibration with the cells closer is refused: halfway to the 30 deg of the old layout */
-#define JOY_CAL_MIN_SCALE    (JOY_CELL_FS_N / JOY_SAT_LIMIT)  /* N per count: a smaller one saturates below the cell's full scale */
+#define JOY_CELL_MVV         1.0f     /* rated output of a cell, mV/V at JOY_CELL_FS_N. Assumed: set it from the label of the cell */
+#define JOY_CELL_MVV_TOL     0.40f    /* accepted difference: a weight wrong by a factor of 2 is outside (0.5 and 2) */
+#define JOY_COUNTS_PER_MVV   2147484.0f  /* HX711 at gain 128: 2^23 counts = 0.5 x supply / 128 */
 
 #endif

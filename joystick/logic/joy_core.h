@@ -18,7 +18,8 @@ typedef struct {
     bool valid;
 } joy_cal_t;
 float joy_cal_angle(const joy_cal_t *cal);  /* deg between the cells according to the matrix, 0..90 (120 reads as 60) */
-bool joy_cal_usable(const joy_cal_t *cal);  /* finite, not (near) singular, not too small to drive */
+float joy_cal_mvv(const joy_cal_t *cal, int ch);  /* output of the cell at its full scale, mV/V, according to the matrix */
+bool joy_cal_usable(const joy_cal_t *cal);  /* finite, cells far enough apart, each as sensitive as it is rated */
 
 typedef struct {
     /* outputs, ready for the frame */
@@ -71,16 +72,18 @@ void joy_shape(float fx, float fy, uint8_t mode, float *throttle, float *steerin
 
 /* calibration fit: n samples of (raw - zero) per cell and the known force vector (N) */
 typedef struct {
-    double srr[2][2], sfr[2][2];
     int n;
     float dirs_deg[JOY_CAL_MAX_POINTS]; int ndirs;  /* 0..360 */
-    double r[JOY_CAL_MAX_POINTS][2], F[JOY_CAL_MAX_POINTS][2];  /* the points, for the residuals */
+    double r[JOY_CAL_MAX_POINTS][2], F[JOY_CAL_MAX_POINTS][2];  /* the points: counts, N */
 } joy_calfit_t;
 void joy_calfit_init(joy_calfit_t *f);
 int  joy_calfit_add(joy_calfit_t *f, float r_a, float r_b, float force_n, float dir_deg); /* 0 ok, <0 point refused:
                           * -1 not finite, -2 force outside JOY_CAL_MIN_N..MAX_N, -3 too many points */
 int  joy_calfit_solve(const joy_calfit_t *f, float m[2][2]); /* 0 ok; m is written only then
-                          * -1 not enough directions, -2 too similar, -3 matrix not usable, -4 the points disagree */
+                          * -1 not enough directions, -2 too similar, -3 matrix not usable, -4 the points disagree,
+                          * -5 a cell is not as sensitive as rated (JOY_CELL_MVV) */
+float joy_calfit_miss(const joy_calfit_t *f, int i);  /* N between point i and the fit through all points */
+bool joy_calfit_agrees_without(const joy_calfit_t *f, int i);  /* the other points agree: i is a suspect */
 int  joy_calfit_finish(const joy_calfit_t *f, const float zero0[2], joy_cal_t *cal); /* solve; cal->valid only on success */
 bool joy_calfit_steady(float r_a, float r_b, float pp); /* pp is small against the response r to the weight */
 bool joy_parse_num(const char *s, float *v);  /* the whole string is a finite number; v is written only then */
