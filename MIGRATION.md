@@ -174,6 +174,11 @@ A second look at items 11 to 17 led to items 18 to 22. The table in item 12 is t
     cells lost: 150 instead of 220 ms. The price, cuts per minute: pivoting 0.6 to 2.0, calm driving 0.0 to 0.2.
 22. **Added: `make test JOY_RECEIVER=...`** runs the stick against the real sources of the receiver.
 
+Evidence for items 18 to 22 (2026-12-29): the new tests fail before each fix. 27 frame checks and 218,608 core checks pass in 5
+runs at each of `-O0`, `-O1`, `-O2`, `-O3` and `-Os` (gcc, ASan and UBSan). Stick and receiver together pass with the
+receiver's sources of the day, which have the matching change; with the receiver before it they fail, as they should. The
+target build succeeds with 0 warnings; `wc_joystick.bin` is 251,392 bytes. `logic/joy_frame.{c,h}` are unchanged.
+
 Untested: the console, log and NVS code in `main/`, and all thresholds with real cells, a real HX711 and a real hand.
 
 ### Not tested
