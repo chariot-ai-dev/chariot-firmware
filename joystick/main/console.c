@@ -70,6 +70,7 @@ static void help(void)
     printf("commands:\n"
            "  status                  frame fields, faults, R5F status\n"
            "  stream on [div] | off   print every div-th frame (default 10 = 10 Hz)\n"
+           "  log on | off            every raw sample: R,ms,A,B,grip,fault,throttle,steering,lines dropped\n"
            "  raw                     mean raw counts of the last second (both cells)\n"
            "  cal begin               stick UNLOADED and grip released: record the zero\n"
            "  cal add <deg> <grams>   hang <grams> pulling towards <deg> (0 = forward, 90 = right)\n"
@@ -97,6 +98,11 @@ static void cmd(char *line)
     if (!strcmp(argv[0], "stream")) {
         if (argc > 1 && !strcmp(argv[1], "on")) { g_stream_div = argc > 2 ? atoi(argv[2]) : 10; g_stream = true; }
         else g_stream = false;
+        return;
+    }
+    if (!strcmp(argv[0], "log")) {
+        g_log = argc > 1 && !strcmp(argv[1], "on");
+        if (g_log) printf("R,ms,A,B,grip,fault,throttle,steering,dropped\n");
         return;
     }
     if (!strcmp(argv[0], "raw")) {

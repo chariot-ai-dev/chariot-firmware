@@ -12,6 +12,7 @@ extern joy_core_t g_core;            /* guarded by g_lock */
 extern SemaphoreHandle_t g_lock;
 extern volatile bool g_stream;       /* console: print every frame as text */
 extern volatile int g_stream_div;
+extern volatile bool g_log;          /* console: print every pair of raw samples */
 extern bool g_cal_refused;          /* NVS holds a calibration that is not usable, e.g. of another cell layout */
 extern joy_status_t g_r5f;           /* last R5F_STATUS */
 extern volatile uint32_t g_r5f_ms;   /* when it arrived (0 = never) */

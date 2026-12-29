@@ -19,11 +19,14 @@ joy_core_t g_core;
 SemaphoreHandle_t g_lock;
 volatile bool g_stream;
 volatile int g_stream_div = 10;
+volatile bool g_log;
 bool g_cal_refused;
 joy_status_t g_r5f;
 volatile uint32_t g_r5f_ms;
 joy_state_t g_last;
 static QueueHandle_t s_streamq;
+typedef struct { uint32_t t; int32_t a, b; uint32_t dropped; bool grip; } raw_t;
+static QueueHandle_t s_rawq;
 
 uint32_t app_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -75,6 +78,11 @@ static void hx_task(void *arg)
             joy_core_sample(&g_core, 0, a, t);
             joy_core_sample(&g_core, 1, b, t);
             xSemaphoreGive(g_lock);
+            static uint32_t dropped;
+            if (g_log) {
+                raw_t r = { .t = t, .a = a, .b = b, .dropped = dropped, .grip = gpio_get_level(PIN_GRIP) == 1 };
+                if (xQueueSend(s_rawq, &r, 0) != pdTRUE) dropped++;   /* never wait for USB */
+            } else dropped = 0;
         }
         esp_task_wdt_reset();
         vTaskDelay(1);            /* 1 ms at CONFIG_FREERTOS_HZ=1000 */
@@ -148,6 +156,16 @@ static void stream_task(void *arg)
                    s.age_ms, r5f_age_ms() < 1000 ? g_r5f.state : 0xFF);
 }
 
+/* ---- every raw sample on USB, to record on the bench; also in its own low-priority task ---- */
+static void log_task(void *arg)
+{
+    raw_t r;
+    for (;;)
+        if (xQueueReceive(s_rawq, &r, portMAX_DELAY) == pdTRUE)
+            printf("R,%lu,%ld,%ld,%d,%u,%d,%d,%lu\n", (unsigned long)r.t, (long)r.a, (long)r.b, r.grip,
+                   g_last.fault, g_last.throttle, g_last.steering, (unsigned long)r.dropped);
+}
+
 /* ---- R5F_STATUS receiver (informational) ---- */
 static void rx_task(void *arg)
 {
@@ -189,6 +207,7 @@ void app_main(void)
 
     g_lock = xSemaphoreCreateMutex();
     s_streamq = xQueueCreate(8, sizeof(joy_state_t));
+    s_rawq = xQueueCreate(40, sizeof(raw_t));      /* half a second */
     joy_core_init(&g_core);
     joy_cal_t cal;
     if (cal_load(&cal) == 0) {
@@ -201,4 +220,5 @@ void app_main(void)
     xTaskCreate(rx_task, "r5f_rx", 3072, NULL, 5, NULL);
     xTaskCreate(console_task, "console", 6144, NULL, 3, NULL);
     xTaskCreate(stream_task, "stream", 4096, NULL, 2, NULL);
+    xTaskCreate(log_task, "log", 4096, NULL, 2, NULL);
 }
