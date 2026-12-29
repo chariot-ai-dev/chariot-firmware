@@ -3,7 +3,8 @@
 #   build.sh --variant VARIANT --out DIR [--embed-commit SHA] WORKDIR
 #
 # VARIANT decides whether the image can move the chair, so there is no default (see README.md):
-#   hil        simulated chair inside the firmware; no motor bridge, drives no pin. Stands alone.
+#   hil        simulated chair inside the firmware; no motor bridge code. Holds the motor PWM pins low and leaves
+#              the enable, brake and arm pins as inputs (README.md, "Pins in the hil image"). Stands alone.
 #   base       the board's own configuration. Motor bridge in, NO duty cap; mock sensors, which block arming.
 #   or a comma-separated set of: imu imu-spi cam-imu joystick bench
 #              Motor bridge in. With `bench`: duty capped at 25 % and arming allowed on mock sensors.
@@ -97,7 +98,7 @@ cap="no duty cap"
 if [ "$name" = hil ]; then
     has HIL=y || die "variant hil without the simulated chair"
     ! has MOTOR_BRIDGE=y || die "variant hil contains the motor bridge"
-    note="simulation: no motor bridge, drives no pin"
+    note="simulation: no motor bridge code; motor PWM pins held low, enable/brake/arm pins are inputs"
 else
     has MOTOR_BRIDGE=y || die "variant $name has no motor bridge"
     ! has HIL=y || die "variant $name contains the simulated chair"

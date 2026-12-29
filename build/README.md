@@ -10,7 +10,7 @@ The variants differ in safety: some can move the chair. A person picks the varia
 
 | Variant | Motors | Use |
 |---|---|---|
-| `hil` | **No motor bridge.** The chair is simulated inside the firmware | simulation on the board |
+| `hil` | **No motor bridge code**, but it does set up the motor pins: [below](#pins-in-the-hil-image). The chair is simulated inside the firmware | simulation on the board |
 | `imu,imu-spi,joystick,cam-imu,bench` | **Drives the motors, duty capped at 25 %.** Arms on mock sensors if no real IMU answers | the bench session, under its procedure only |
 | any set without `bench`, e.g. `imu,joystick` | **Drives the motors with no duty cap** | none approved |
 | `base` | **Contains the motor bridge with no duty cap.** Mock sensors block arming | none approved |
@@ -23,35 +23,84 @@ variant. The variant is in the file name and in `BUILD-INFO`.
 
 - Not released, and not approved for a chair. Nothing built here has been run on a board. The HIL reference below has
   only an incomplete board run on record.
-- `hil` says nothing about motors, brakes or sensors: it contains none of them. Its simulated chair also uses a
+- `hil` says nothing about how motors, brakes or sensors behave: it runs none of them. Its simulated chair also uses a
   wrong track width (0.56 m in `SIM_ChairPlant.h`); a fix is proposed and not in the pinned commit.
 - Building does not install. These scripts never contact a board. Flashing or loading an image needs the owner's
   go for that action.
 
+## Pins in the `hil` image
+
+`hil` leaves out the motor bridge code, but its devicetree still enables the motor PWM and GPIO blocks, so Zephyr's
+drivers configure those pins at every start. It is **not** true that the image drives no pin.
+
+**Proven by reading** the image `961eea85…` (its ELF, `.config` and devicetree) and the sources at the pinned commits;
+nothing was measured:
+
+| Pins | What the image does | When |
+|---|---|---|
+| PWM: P8_19, P8_13 (left), P9_25, P8_37 (right) | **driven low.** The driver forces both outputs of each PWM block low, then connects the pins. No channel is started afterwards | driver init, `POST_KERNEL` 50 |
+| Enable P8_07, P8_08; brake P8_09, P8_10 (high = released); `DRV_ARM` P8_14 | inputs with the SoC's internal pull-down; never made outputs | driver init, `PRE_KERNEL_2` 40 |
+| E-stop sense P8_12 | input, no pull | the same |
+| UART TX: P8_29, P9_16 | driven, as serial ports | UART init |
+
+- There are no GPIO hogs. Nothing outside the drivers' own init refers to these PWM or GPIO devices, and only the safe-state
+  hook writes their registers directly (on a fault, a stuck main loop or shutdown): PWM low, GPIO2 pins inputs.
+- ArduPilot's generic outputs and GPIO (servo outputs, relays) cannot reach the pins by parameter, `SIM_OH_MASK` included:
+  they bind through devicetree aliases (`ardupilot-pwm0`, `ardupilot-gpio0`...) that this image does not have.
+- So on paper the image cannot enable the motor driver or release a brake. In the chariot-device cape design the drivers
+  also need a square wave on `DRV_ARM`, which this image never produces, and 10 k resistors pull these lines low.
+
+`build.sh` checks only that the motor bridge is configured out. It does not check the rest of this section: read it
+again when the devicetree, the variant or a pin of `inputs.lock` changes.
+
+**Only a scope on the bench can show:**
+
+- the levels from power-on until the drivers run. The image does not control the pins then: boot loader and Linux settings,
+  the SoC's reset state and the pull-downs do;
+- a start after another firmware, without a power cycle. The PWM and GPIO blocks are not reset with the core, so the old
+  levels stay until the init steps above. If the old firmware was running the motors, that includes its PWM and enables;
+- that the pin settings take effect, and stay. The firmware does not unlock the pin-setting registers itself (it relies
+  on the boot loader) and does not read them back, and Linux can write them too;
+- glitches while a pin is switched over, and that the pull-downs on the real wiring are fitted and strong enough.
+
+Until that is measured, do not treat `hil` as safe to run with motor power connected.
+
 ## Steps
 
-Needs git, docker and about 5 GB. The first step uses the network, the second does not.
+Needs git, docker and about 2.2 GB (1.8 GB work directory, 0.4 GB per build output), plus 0.7 GB for the container
+archive and docker's own copy of the image. The first step uses the network, the second does not.
 
 ```
 build/fetch.sh --image-archive ardupilot-ai64-v4.5.0.tar WORKDIR
 CPUSET=0-4 build/build.sh --variant VARIANT --out OUTDIR WORKDIR
 ```
 
+- `--image-archive` is needed only if the container image is not loaded yet; see [The container](#the-container).
+  Otherwise use `build/fetch.sh WORKDIR`.
+
 - `fetch.sh` clones each input by commit, then checks all of them: commit, clean tree, ArduPilot's gitlinks, the
   revisions in Zephyr's `west.yml`, the Zephyr tag and the container id. Any mismatch is an error.
   `fetch.sh --check WORKDIR` only checks; `build.sh` runs it before every build.
 - `build.sh` needs an `OUTDIR` that does not exist, so every build starts clean. It leaves the ELF, `.config`,
   devicetree, `BUILD-INFO`, `SHA256SUMS`, `build.log` and the build tree there. `CPUSET` is optional.
-- `compare.py REFERENCE REBUILT` compares two ELFs: whole file first, then the loaded segments.
+- `compare.py REFERENCE REBUILT` compares two ELFs: whole file first, then the loaded segments. It has no built-in
+  reference: you give both files ([where to get one](#checked-against-the-reference)).
 
 Images are not committed. Refer to one by variant, commit and sha256.
 
 ## The container
 
 `perotheia/ardupilot-ai64:v4.5.0` holds Zephyr SDK 1.0.1 (GCC 14.3.0), CMake and the Python tools. It is in no
-registry, so it comes from a `docker save` archive. `inputs.lock` pins the image id. The archive used here has sha256
-`ab9e4ee3b89503321d82f646bfbcc0bc3ecb361d48af65080627094bdf84798c`; another `docker save` may give another archive
-hash for the same image.
+registry, so it comes from a `docker save` archive. **The archive cannot be downloaded yet**: ask the maintainers for
+`ardupilot-ai64-v4.5.0.tar`. Without it, or the image already loaded, you cannot build.
+
+Check the archive before loading it. `sha256sum ardupilot-ai64-v4.5.0.tar` must give
+`ab9e4ee3b89503321d82f646bfbcc0bc3ecb361d48af65080627094bdf84798c`. Another `docker save` of the same image may give
+another hash; what counts is the image id, which `inputs.lock` pins and `fetch.sh` checks after loading.
+
+`--image-archive` runs `docker load`. That writes to the docker store shared by everyone on the host, not to `WORKDIR`,
+and it moves the tag if another image has it. To see what is there first:
+`docker image inspect -f '{{.Id}}' perotheia/ardupilot-ai64:v4.5.0`.
 
 Rebuilding the container from its Dockerfiles would not give the same image: the apt packages and most Python
 packages were never pinned. If the archive is lost, so is the pinned toolchain environment.
@@ -73,6 +122,9 @@ With that id, this recipe reproduces it **byte for byte**:
 build/build.sh --variant hil --embed-commit 4e256ff74bb15a2c5fc9e7b679a445f3d92c9c7b --out OUTDIR WORKDIR
 ```
 
+If `sha256sum` of your ELF gives the hash above, the comparison is done and `compare.py` is not needed. The reference
+file itself is not published. For `compare.py`, use an ELF built with this command as `REFERENCE`, once its hash matches.
+
 `--embed-commit` is for this comparison only: the image then names a commit it was not built from. Without it, the
 image names the pinned commit; it then differs from the reference in 20 loaded bytes, the version data.
 
@@ -85,5 +137,5 @@ own id, one build of each gave:
 | `imu,imu-spi,joystick,cam-imu,bench` | `f02fa97c64787491ef4d9a374fc088cf87b49cc0c4ac8e5c3a484f61a2dccab9` |
 
 The bench image is **not** the prototype's staged BENCH image (`0031c370b7d5...`), which names an older ArduPilot
-commit, `7956f14d`. The other variants were not built. On five cores a build took 5 to 9 minutes, depending on what else the
-host was doing.
+commit, `7956f14d`. The other variants were not built. On five cores a build took 5 to 9 minutes on an idle
+host, and 16 minutes with a second build on the same cores.
