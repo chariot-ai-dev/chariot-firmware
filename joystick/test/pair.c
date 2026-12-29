@@ -129,7 +129,11 @@ static void startled_grab_stops_self_driving(void)
                 s.grip = true;
                 if (lead[l] <= 0) { run(-lead[l]); push_in(f, deg, 20); }
                 run(lead[l] < -40 ? 0 : 40);
-                CHECK(run(3000) == 0); CHECK(s.rx.owns); CHECK(!guided());
+                for (int t = 0; t < 3000; t++) {
+                    run(1); CHECK(!moving());
+                    CHECK(!s.rx.driving);                     /* active would release the parking brake: NOT_NEUTRAL is heeded */
+                }
+                CHECK(s.rx.owns); CHECK(!guided());
             }
 }
 
@@ -154,7 +158,7 @@ static void regrip_while_pushing_keeps_the_chair(void)
         CHECK(!s.rx.owns);
         push(6, deg); run(100); s.grip = true;
         CHECK(run(4000) == 0);
-        CHECK(s.rx.owns);
+        CHECK(s.rx.owns); CHECK(!s.rx.driving);
         s.armed = false; run(300); s.armed = true; run(300);  /* a caregiver disarms and arms */
         CHECK(s.rx.owns); CHECK(!guided());                   /* the rider still holds on */
         CHECK(run(2000) == 0);
