@@ -52,6 +52,7 @@ typedef struct {
     bool stepping[JOY_NCH];                                   /* an abrupt step of this cell alone may be under way */
     bool stopped[JOY_NCH]; float stop_level[JOY_NCH];         /* it was one: watch the level it ended at */
     int away_run[JOY_NCH];                                    /* samples in a row away from that level; 0 = at it */
+    int32_t lo[2][JOY_NCH], hi[2][JOY_NCH]; int blk_n;        /* range of val: this block of samples, the one before */
     int hold; int32_t held[JOY_NCH];                          /* samples left; the values from before the step */
     bool suspect[JOY_NCH]; uint32_t suspect_since[JOY_NCH];   /* step(): the force rests on a cell that looks dead */
     uint8_t pending_fault;  /* set by sample(), consumed by step() */

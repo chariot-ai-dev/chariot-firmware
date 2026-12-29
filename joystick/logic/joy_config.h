@@ -46,6 +46,10 @@
 #define JOY_DEAD_FORCE_N     0.10f    /* both inputs dead show at least this force: tells them from a stick at rest. A
                                        * captured zero is good to this (JOY_ZERO_STABLE_N). With zeros nearer to raw 0 it is not seen */
 #define JOY_DEAD_ZERO_N      JOY_TRACK_LIMIT_N  /* the calibrated zero is this far from raw 0: an input at raw 0 does not arm */
+/* - a cell that shows less than any hand does, while the other one moves: dead at whatever level, however it got there. */
+#define JOY_QUIET_N          0.008f   /* peak-to-peak; 2 x that of the median of 3 with noise of sd 100 counts */
+#define JOY_QUIET_OTHER_N    0.04f    /* the other cell moved this much: somebody has a hand on the stick */
+#define JOY_QUIET_BLOCK      20       /* seen over the last 1 to 2 blocks: 0.25 to 0.5 s */
 #define JOY_HIST             (2 * JOY_LOSS_QUIET + JOY_LOSS_SPAN)
 
 #define JOY_CELL_FS_N        19.6f    /* 2 kg cell */

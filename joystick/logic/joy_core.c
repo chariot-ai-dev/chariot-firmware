@@ -100,9 +100,35 @@ static bool alone(const joy_core_t *c, int ch, const float from[JOY_NCH], const 
            fabsf(to[1 - ch] - from[1 - ch]) * cell_scale(&c->cal, 1 - ch) < JOY_LOSS_OTHER * *step;
 }
 
+/* range (N) of one cell over the current and the previous block of samples */
+static float recent_range(const joy_core_t *c, int ch)
+{
+    int32_t lo = c->lo[0][ch] < c->lo[1][ch] ? c->lo[0][ch] : c->lo[1][ch];
+    int32_t hi = c->hi[0][ch] > c->hi[1][ch] ? c->hi[0][ch] : c->hi[1][ch];
+    return (float)(hi - lo) * cell_scale(&c->cal, ch);
+}
+
+static bool quiet(const joy_core_t *c, int ch)
+{
+    return recent_range(c, ch) <= JOY_QUIET_N && recent_range(c, 1 - ch) >= JOY_QUIET_OTHER_N;
+}
+
+static void track_range(joy_core_t *c)
+{
+    bool next = c->blk_n >= JOY_QUIET_BLOCK;
+    for (int ch = 0; ch < JOY_NCH; ch++) {
+        int32_t v = c->val[ch];
+        if (next) { c->lo[1][ch] = c->lo[0][ch]; c->hi[1][ch] = c->hi[0][ch]; }
+        if (next || v < c->lo[0][ch]) c->lo[0][ch] = v;
+        if (next || v > c->hi[0][ch]) c->hi[0][ch] = v;
+    }
+    c->blk_n = next ? 1 : c->blk_n + 1;
+}
+
 /* after every pair of samples */
 static void track_cells(joy_core_t *c)
 {
+    track_range(c);
     memmove(c->hist[1], c->hist[0], sizeof c->hist[0] * (JOY_HIST - 1));
     for (int ch = 0; ch < JOY_NCH; ch++) c->hist[0][ch] = c->val[ch];
     if (c->hold) c->hold--;
@@ -149,7 +175,7 @@ static bool lost_cell(joy_core_t *c, uint32_t now_ms)
 {
     bool any = false;
     for (int ch = 0; ch < JOY_NCH; ch++) {
-        bool dead = c->dead_run[ch] >= JOY_DEAD_RUN;
+        bool dead = c->dead_run[ch] >= JOY_DEAD_RUN || quiet(c, ch);
         if (!c->stopped[ch] && !dead) { c->suspect[ch] = false; continue; }
         if (!c->suspect[ch]) { c->suspect[ch] = true; c->suspect_since[ch] = now_ms; }
         if (!dead && c->away_run[ch]) continue;               /* moves: usable, but still watched */

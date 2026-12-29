@@ -1188,6 +1188,43 @@ static void a_pull_back_is_not_held_up(void)
                 }
 }
 
+static void still_hand_or_rest_is_not_quiet(void)
+{
+    for (int k = 0; k < 40; k++) {
+        real_t r; real_init(&r, (uint32_t)k + 1); real_arm(&r); r.base = k & 1 ? 0.02 : 0;
+        r.hand = 0;                                           /* 0: a weight, both cells quiet; 1: a very steady hand */
+        real_push(&r, 8, 9 * k, 300);
+        int cut = 0;
+        for (int t = 0; t < 10000; t += 10) { real_run(&r, 10); cut += t > 300 && r.max_out == 0 && !(k & 1 && fabs(cos(9 * k * M_PI / 180)) < 0.1); }
+        float th, st; joy_shape((float)r.fx, (float)r.fy, 0, &th, &st);
+        /* a weight exactly across cell A: A sees nothing at all while it comes on */
+        if (fabsf(th) + fabsf(st) > 0.05f) CHECK(cut <= (k == 10 || k == 30 ? 40 : 0));
+        CHECK(r.o.fault == JOY_FAULT_NONE);
+    }
+}
+
+/* the dead input rests anywhere, reached slowly, or was dead before the zero */
+static void quiet_cell_is_found_at_any_level(void)
+{
+    static const double lvl[] = { 0, 1200, 5000, 5e4, 2e5, -2e5 };
+    for (int cell = 0; cell < 2; cell++)
+        for (int l = 0; l < 6; l++)
+            for (int deg = -30; deg <= 30; deg += 15) {
+                real_t r; real_init(&r, (uint32_t)(deg + 100 + l));
+                loss_t x = lose_cell(&r, 1 << cell, lvl[l], 200, 100, 8, deg);
+                CHECK(x.zero_after_ms <= 1200);
+                if (cell == 0 && deg == -30) continue;        /* the live cell sees nothing: output 0, but no force to fault on */
+                CHECK(x.fault == JOY_FAULT_NOISE_A + cell);
+                real_t q; real_init(&q, (uint32_t)(deg + 7)); q.lost = 1 << cell; q.lost_raw = lvl[l];
+                if (fabs(q.s.c.cal.zero0[cell] - lvl[l]) > 1.5e5) continue;    /* ZERO_RANGE */
+                real_arm(&q); q.base = 0.05;
+                real_push(&q, 8, deg, 200);
+                int out = 0; for (int t = 0; t < 1500; t += 10) { real_run(&q, 10); out += q.max_out > 0; }
+                CHECK(out <= 3);
+                CHECK(q.o.fault == JOY_FAULT_NOISE_A + cell);
+            }
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
@@ -1255,6 +1292,8 @@ int main(void)
     RUN(gripping_while_pushing_is_not_neutral);
     RUN(letting_go_is_never_held);
     RUN(a_pull_back_is_not_held_up);
+    RUN(still_hand_or_rest_is_not_quiet);
+    RUN(quiet_cell_is_found_at_any_level);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }
