@@ -1,0 +1,18 @@
+// k3-j721e-ai64-r5fss1-lockstep.dtso (pascal, 2026-11-19): MAIN R5FSS1 in LOCKSTEP for Zephyr/ArduPilot (main_r5f1_0)
+// + ti,keep-psc-on on both cores (patched ti_k3_r5_remoteproc: stop/start keeps the PSC on)
+// + peripherals handed to the R5F: Linux must not own them (one owner per instance).
+// One overlay on purpose: BeagleBoard U-Boot applies only 3 fdtoverlays.
+/dts-v1/;
+/plugin/;
+&main_r5fss1 { ti,cluster-mode = <1>; };
+&main_r5fss1_core0 { ti,keep-psc-on; };
+&main_r5fss1_core1 { ti,keep-psc-on; };
+/* R5F-owned: motor PWM (EHRPWM0/4/5), MCU_ADC0 (BTS7960 current sense), GPIO2 (same pads as GPIO0 bits), UART6/UART8, McSPI6 */
+&main_ehrpwm0 { status = "reserved"; };
+&main_ehrpwm4 { status = "reserved"; };
+&main_ehrpwm5 { status = "reserved"; };
+&tscadc0 { status = "reserved"; };
+&main_gpio2 { status = "reserved"; };
+&main_uart6 { status = "reserved"; };
+&main_uart8 { status = "reserved"; };
+&main_spi6 { status = "reserved"; };

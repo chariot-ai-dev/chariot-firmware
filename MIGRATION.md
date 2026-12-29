@@ -164,3 +164,20 @@ Untested: the console, log and NVS code in `main/`, and all thresholds with real
   NVS, the console, the LED, and calibration with real cells.
 - The stick and the receiver together, on the host or on boards.
 - `main/` beyond compiling.
+
+## 2026-12-29: the R5F firmware build and two device-tree overlays
+
+**`build/` (R5F firmware).** From the prototype's `percept/setup/ardupilot-ai64.sh` and `zephyr-ai64.sh`, rewritten:
+inputs are fetched by commit from `perotheia/ardupilot` at `1072915` and `perotheia/zephyr` at `acd7993` instead of
+upstream plus patch files; the compile has no network; the variant must be named.
+
+- Evidence: the HIL variant reproduces the prototype image `e0c86f43…` byte for byte, with the parent commit id
+  `4e256ff7` embedded as in the original. Two clean builds from separate fetches agree.
+- Not migrated: the container Dockerfiles, the Zephyr sample apps, the image deployment.
+- Not shown: any board run of these images; equality with the prototype's BENCH image, which embeds an older commit.
+- Not reproducible: the build container. It is pinned by image id and kept as an archive; its apt packages and most of
+  its Python packages were never pinned.
+
+**`board/` (overlays).** `k3-j721e-ai64-r5fss1-lockstep.dtso` and `k3-j721e-ai64-ethfw-noserdes.dtso`: unchanged copies
+from the board working directory; they were in no repository. dtc 1.6.1 reproduces the prototype's `.dtbo` files. Not
+migrated: the bench overlay, the keep-psc module, the remoteproc setup.
