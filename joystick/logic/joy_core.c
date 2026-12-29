@@ -40,6 +40,7 @@ static void set_fault(joy_core_t *c, uint8_t f)
     if (c->armed || c->fault == JOY_FAULT_NONE) c->fault = f;  /* keep the first one */
     c->armed = false;
     c->zero_valid = false;
+    for (int ch = 0; ch < JOY_NCH; ch++) c->win_n[ch] = c->win_i[ch] = 0;   /* the next zero needs 1 s of new data */
 }
 
 void joy_core_sample(joy_core_t *c, int ch, int32_t raw, uint32_t t_ms)

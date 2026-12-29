@@ -448,6 +448,45 @@ static void mode_rejected_ends_after_a_second_at_any_uptime(void)
     }
 }
 
+static void frozen_cell_does_not_arm_while_released(void)
+{
+    for (int k = 0; k < 2; k++) {                             /* frozen from power-up, or after arming */
+        sim_t s; sim_init(&s, true);
+        if (k) arm(&s);
+        s.use_force_raw_a = true; s.force_raw_a = (int32_t)Z0[0];  /* exactly at its zero */
+        sim_run(&s, 1000);
+        int armed = 0; joy_out_t o = { 0 };
+        for (int i = 0; i < 300; i++) { o = sim_run(&s, 10); armed += (o.flags & JOY_F_ARMED) != 0; }
+        CHECK(armed == 0);
+        CHECK(o.fault == (k ? JOY_FAULT_NOISE_A : JOY_FAULT_BOOT));
+        s.use_force_raw_a = false;                                /* the cell comes back */
+        o = sim_run(&s, 900);
+        CHECK(!(o.flags & JOY_F_ARMED));
+        o = sim_run(&s, 200);
+        CHECK(o.flags & JOY_F_ARMED);
+    }
+}
+
+static void rearming_after_a_fault_needs_a_new_second_of_data(void)
+{
+    for (int k = 0; k < 2; k++) {
+        sim_t s; sim_init(&s, true); arm(&s);
+        joy_out_t o;
+        if (k == 0) {                                         /* 200 ms without samples */
+            s.t += 200; joy_core_step(&s.c, s.t, false, false, &o);
+            CHECK(o.fault == JOY_FAULT_STALE_A);
+            s.next_sample = s.t + 2.5;
+        } else {                                              /* one saturated sample */
+            joy_core_sample(&s.c, 0, 8388607, s.t); joy_core_step(&s.c, s.t, false, false, &o);
+            CHECK(o.fault == JOY_FAULT_SAT_A);
+        }
+        o = sim_run(&s, 950);
+        CHECK(!(o.flags & JOY_F_ARMED));
+        o = sim_run(&s, 100);
+        CHECK(o.flags & JOY_F_ARMED);
+    }
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
@@ -485,6 +524,8 @@ int main(void)
     RUN(sample_far_ahead_of_the_step_faults);
     RUN(old_sample_faults_after_30_ms_across_the_wrap);
     RUN(mode_rejected_ends_after_a_second_at_any_uptime);
+    RUN(frozen_cell_does_not_arm_while_released);
+    RUN(rearming_after_a_fault_needs_a_new_second_of_data);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }
