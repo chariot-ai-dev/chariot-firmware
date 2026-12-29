@@ -149,7 +149,8 @@ A review of items 5 to 10, and the real layout of the cells, led to items 11 to 
     | both cells lost, zeros +2 / -2 N | 4980 ms | 260 ms |
 
 13. **Fixed: both cells lost** steered with no hand on the stick if the zeros were off, and the chair drove again when contact returned.
-14. **Fixed: weights wrong by a common factor of 2** were accepted. The rated output (`JOY_CELL_MVV`) is assumed, not read from a label yet.
+14. **Fixed: weights wrong by a common factor of 2** were accepted. The rated output (`JOY_CELL_MVV`), 1.0 mV/V, is
+    from the label of the cells (read by the owner, 2026-12-29).
     A refused fit names the points that may be bad.
 15. **Fixed: gripping while pulling back counted as neutral** in the receiver (110 of 3000 simulated grips, now 0). GRIP is reported only
     from real neutral on. The frame format is unchanged, but GRIP = 0 can now also mean "closed, not neutral yet".

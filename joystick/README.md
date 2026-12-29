@@ -127,8 +127,8 @@ than 15 % of the largest force; then every point is listed with its miss, and th
 others agree is marked (with only 4 directions more than one can be marked).
 
 The fit also compares each cell with its rated output, `JOY_CELL_MVV` in `joy_config.h`. It is refused
-outside +-40 %, so all weights wrong by a factor of 2 are found, by less than 1.4 not. **The value is
-assumed (1.0 mV/V for 2 kg): set it from the label of the cells before the first calibration.** `cal show`
+outside +-40 %, so all weights wrong by a factor of 2 are found, by less than 1.4 not. The value,
+1.0 mV/V, is from the label of the cells (read by the owner, 2026-12-29); other cells need theirs. `cal show`
 prints the measured mV/V and the angle between the cells: compare them with the label and the drawing.
 
 **Then check the signs by hand**: push forward and right, and read `status`: fx > 0, then fy > 0.
@@ -141,7 +141,8 @@ The thresholds need these recordings. No tool is needed besides the console: sav
 thing, type `log off`. A line is `R,ms,A,B,grip,fault,throttle,steering,dropped`; `dropped` must stay 0. Before
 calibration the log works too.
 
-1. The **label** of the cells: rated output in mV/V and full scale (`JOY_CELL_MVV`), and the measured **angle** between them.
+1. The measured **angle** between the cells (`JOY_CELL_ANGLE_DEG`), and their full scale on the label (taken as 2 kg). The rated
+   output is known: 1.0 mV/V.
 2. Stick at rest, 60 s, twice an hour apart, once cold and once warm: noise, drift, offset of each cell from raw 0.
 3. Each cell unplugged in turn at the amplifier (all four wires, then only E+, only E-, then one signal wire; with the burn-out resistors fitted), and both, 30 s
    each: the **level and noise of a dead input**. If it is not raw 0 +-1000, `JOY_DEAD_COUNTS` and the rule are wrong.
