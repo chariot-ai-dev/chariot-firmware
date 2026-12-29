@@ -487,6 +487,24 @@ static void rearming_after_a_fault_needs_a_new_second_of_data(void)
     }
 }
 
+static void zero_tracking_has_a_total_bound(void)
+{
+    for (int dir = 0; dir < 360; dir += 45) {
+        sim_t s; sim_init(&s, true); arm(&s);
+        double ux = cos(dir * M_PI / 180), uy = sin(dir * M_PI / 180);
+        for (int i = 0; i < 200; i++) { s.fx = 0.04 * i * ux; s.fy = 0.04 * i * uy; sim_run(&s, 1000); }  /* to 8 N */
+        s.grip = true; sim_run(&s, 100);
+        s.fx = s.fy = 0;                                      /* the load goes, no hand force */
+        joy_out_t o = sim_run(&s, 200);
+        CHECK(o.mag <= JOY_TRACK_TOTAL_N + 0.05);
+        CHECK(o.throttle == 0 && o.steering == 0);
+        s.grip = false; sim_run(&s, 100);
+        s.fx = -0.4 * ux; s.fy = -0.4 * uy;                   /* near the bound it can still track back */
+        o = sim_run(&s, 60000);
+        CHECK(o.fault == JOY_FAULT_NONE);
+    }
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
@@ -526,6 +544,7 @@ int main(void)
     RUN(mode_rejected_ends_after_a_second_at_any_uptime);
     RUN(frozen_cell_does_not_arm_while_released);
     RUN(rearming_after_a_fault_needs_a_new_second_of_data);
+    RUN(zero_tracking_has_a_total_bound);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }

@@ -15,6 +15,9 @@
 #define JOY_TRACK_TAU_S      10.0f    /* slow re-zero time constant while released */
 #define JOY_TRACK_LIMIT_N    0.50f    /* re-zero only while the offset is below this */
 
+#define JOY_TRACK_TOTAL_N    1.00f    /* re-zero at most this far from the captured zero: deadband - JOY_TRACK_LIMIT_N, so
+                                       * a load that was tracked and then goes away stays inside the deadband */
+
 #define JOY_NOISE_JUMP_N     5.0f     /* sample-to-sample jump that is not a hand */
 #define JOY_NOISE_COUNT      3        /* consecutive jumps -> NOISE fault */
 #define JOY_FROZEN_COUNT     40       /* identical raw values in a row (0.5 s) -> NOISE fault: a live bridge always shows noise */

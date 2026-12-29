@@ -33,7 +33,8 @@ make -C test test                        # host tests, no hardware
   a stale channel, zero out of range, no calibration. A calibration with a non-finite value counts
   as none, and a non-finite computed force also reports NO_CAL.
 * Slow zero tracking (tau 10 s) only while the grip is released and the residual force is
-  below 0.5 N.
+  below 0.5 N, and never more than 1 N from the captured zero: a load that was tracked and then
+  goes away leaves less than the deadband.
 * Mode button: debounced; a press is accepted only after 300 ms with the stick neutral
   (< 1.5 N), otherwise refused (LED flashes white, MODE_REJECTED flag). BACK / PIVOT fall back
   to FORWARD after 10 s neutral. BACK limits reverse to 30 %; PIVOT forces throttle 0.

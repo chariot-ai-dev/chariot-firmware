@@ -35,7 +35,7 @@ typedef struct {
     bool have[JOY_NCH];
     int32_t win[JOY_NCH][JOY_ZERO_WINDOW];
     int win_n[JOY_NCH], win_i[JOY_NCH];
-    float zero[JOY_NCH];
+    float zero[JOY_NCH], zero_cap[JOY_NCH];   /* tracked, and as captured */
     int jumps[JOY_NCH];
     int same[JOY_NCH];
     uint8_t pending_fault;  /* set by sample(), consumed by step() */

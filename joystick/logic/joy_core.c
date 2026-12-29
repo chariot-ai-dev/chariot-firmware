@@ -20,6 +20,12 @@ bool joy_cal_finite(const joy_cal_t *cal)
     return true;
 }
 
+static void force(const joy_cal_t *cal, float d0, float d1, float *fx, float *fy)   /* counts -> N */
+{
+    *fx = cal->m[0][0] * d0 + cal->m[0][1] * d1;
+    *fy = cal->m[1][0] * d0 + cal->m[1][1] * d1;
+}
+
 void joy_core_init(joy_core_t *c)
 {
     memset(c, 0, sizeof *c);
@@ -83,7 +89,7 @@ static int try_zero(joy_core_t *c)
         if (fabsf(z[ch] - c->cal.zero0[ch]) * cell_scale(&c->cal, ch) > JOY_ZERO_RANGE_FRAC * JOY_CELL_FS_N)
             return -1;
     }
-    for (int ch = 0; ch < JOY_NCH; ch++) c->zero[ch] = z[ch];
+    for (int ch = 0; ch < JOY_NCH; ch++) c->zero[ch] = c->zero_cap[ch] = z[ch];
     return 0;
 }
 
@@ -153,13 +159,13 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
     float fx = 0, fy = 0;
     if (c->zero_valid && !stale) {
         float d0 = (float)c->last_raw[0] - c->zero[0], d1 = (float)c->last_raw[1] - c->zero[1];
-        fx = c->cal.m[0][0] * d0 + c->cal.m[0][1] * d1;
-        fy = c->cal.m[1][0] * d0 + c->cal.m[1][1] * d1;
+        force(&c->cal, d0, d1, &fx, &fy);
         /* slow re-zero while released and the residual force is small */
         if (!grip && c->armed && sqrtf(fx * fx + fy * fy) < JOY_TRACK_LIMIT_N) {
             float a = (JOY_STEP_MS / 1000.0f) / JOY_TRACK_TAU_S;
-            c->zero[0] += a * d0;
-            c->zero[1] += a * d1;
+            float z0 = c->zero[0] + a * d0, z1 = c->zero[1] + a * d1, tx, ty;
+            force(&c->cal, z0 - c->zero_cap[0], z1 - c->zero_cap[1], &tx, &ty);
+            if (sqrtf(tx * tx + ty * ty) <= JOY_TRACK_TOTAL_N) { c->zero[0] = z0; c->zero[1] = z1; }
         }
     }
     float mag = sqrtf(fx * fx + fy * fy);
