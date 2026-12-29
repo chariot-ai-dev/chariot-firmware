@@ -12,6 +12,10 @@
 #include <stdint.h>
 #include "joy_config.h"
 
+/* Bit 7 of the frame's flags: the grip is closed, but the force has not been neutral for JOY_GRIP_NEUTRAL_MS since.
+ * All four force fields are 0 while it is set. Additive in frame v1; not in joy_frame.h, which receivers copy verbatim. */
+#define JOY_F_NOT_NEUTRAL (1u << 7)
+
 typedef struct {
     float m[2][2];          /* force (N) = m * (raw - zero), rows fx, fy; columns cell A, B */
     float zero0[JOY_NCH];   /* factory zero (counts) recorded at calibration */
@@ -55,7 +59,7 @@ typedef struct {
     bool armed, zero_valid;
     uint8_t fault;          /* latched first fault since the last re-arm */
     uint8_t mode;
-    enum { JOY_OPEN, JOY_SETTLING, JOY_READY } hand;          /* grip open or force not neutral; neutral; may drive */
+    enum { JOY_OPEN, JOY_SETTLING, JOY_READY } hand;          /* grip open or force not neutral; neutral, not long enough; may drive */
     uint32_t neutral_since, hand_since, rejected_at, last_step;
     bool neutral_known, rejected;
     int btn_count; bool btn_stable, btn_prev;

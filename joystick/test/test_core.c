@@ -1124,33 +1124,36 @@ static void bad_calibration_point_is_named(void)
     }
 }
 
-/* the receiver counts 300 ms of neutral frames with GRIP set, and takes throttle = steering = 0 for neutral */
+/* GRIP is the contact and nothing else; NOT_NEUTRAL stays set until the force itself was neutral for a while */
 static void gripping_while_pushing_is_not_neutral(void)
 {
     for (int mode = 0; mode < 3; mode++)
         for (int deg = 0; deg < 360; deg += 20)
-            for (int late = 0; late <= 250; late += 125) {     /* the push comes this long after the grip, 0 = before it */
+            for (int late = 0; late <= 250; late += 125) {    /* the push comes this long after the grip, 0 = before it */
                 real_t r; real_init(&r, (uint32_t)(deg + late + 1)); r.s.grip = false;
                 real_run(&r, 1500); r.s.c.mode = (uint8_t)mode;
-                CHECK(r.o.flags & JOY_F_ARMED);
-                if (!late) { real_push(&r, 5, deg, 100); real_run(&r, 200); }
-                r.s.grip = true; real_run(&r, late);
-                real_push(&r, 5, deg, 10);
-                int run = 0, longest = 0;
+                CHECK((r.o.flags & (JOY_F_ARMED | JOY_F_NOT_NEUTRAL)) == JOY_F_ARMED);
+                if (!late) { real_push(&r, 5, deg, 100); real_run(&r, 200); CHECK(!(r.o.flags & JOY_F_GRIP)); }
+                r.s.grip = true; real_run(&r, 10);            /* seen in the very next frame, whatever the force */
+                CHECK(r.o.flags & JOY_F_GRIP); CHECK(r.o.flags & JOY_F_NOT_NEUTRAL);
+                real_run(&r, late); real_push(&r, 5, deg, 10);
                 for (int t = 0; t < 3000; t += 10) {
                     real_run(&r, 10);
-                    run = r.o.flags & JOY_F_GRIP ? run + 1 : 0;
-                    if (run > longest) longest = run;
-                    CHECK(r.max_out == 0);
+                    CHECK(r.o.flags & JOY_F_GRIP); CHECK(r.o.flags & JOY_F_NOT_NEUTRAL);
+                    CHECK(r.max_out == 0 && r.o.fx == 0 && r.o.fy == 0);
                 }
-                CHECK(longest * 10 + late <= 330);
                 real_push(&r, 0, 0, 50); real_run(&r, 450);   /* really neutral: now it drives */
-                CHECK(r.o.flags & JOY_F_GRIP);
+                CHECK(!(r.o.flags & JOY_F_NOT_NEUTRAL));
                 r.s.c.mode = 0; real_push(&r, 8, 45, 100); real_run(&r, 300);
-                CHECK(r.o.flags & JOY_F_GRIP); CHECK(r.max_out > 0);
+                CHECK(r.max_out > 0); CHECK(r.o.fx > 0);
                 real_push(&r, 8, 180, 100); real_run(&r, 1000);
-                CHECK(r.o.flags & JOY_F_GRIP);                /* pulling back later does not stop the chair */
+                CHECK(!(r.o.flags & JOY_F_NOT_NEUTRAL));      /* pulling back later does not stop the chair */
+                r.s.grip = false; real_run(&r, 10);
+                CHECK(!(r.o.flags & (JOY_F_GRIP | JOY_F_NOT_NEUTRAL)));
             }
+    sim_t s; sim_init(&s, false); s.grip = true;              /* no calibration, no zero: neutral is not known */
+    joy_out_t o = sim_run(&s, 2000);
+    CHECK(o.flags & JOY_F_GRIP); CHECK(o.flags & JOY_F_NOT_NEUTRAL);
 }
 
 static void letting_go_is_never_held(void)
