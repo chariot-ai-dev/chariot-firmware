@@ -51,6 +51,16 @@ make -C test test                        # host tests, no hardware
 * Task watchdog (1 s, panic + reboot) on the HX711 and frame tasks; the USB text copy runs in
   its own low-priority task so a stalled USB host can never delay a frame.
 
+## Cell layout
+
+The two bar cells are **60 degrees** apart (as told by the owner on 2026-12-29, not yet measured; earlier
+documents say 30). Each bar is one full bridge and gives one signal, so there is no redundancy inside a
+bar. Compared with one cell, the force noise is 0.82 x along the bisector and 1.41 x across it, and a
+push across the bisector shows with half its size in each cell. The code does not contain the angle: it
+comes with the fitted matrix. A stored calibration with the cells less than 45 degrees apart, such as one
+for the old layout, is refused: the LED blinks red, `status` shows fault 8 (NO_CAL) and `cal=NO`, and
+the console says why. Calibrate again.
+
 ## Console (USB, 115200 or any rate)
 
 ```

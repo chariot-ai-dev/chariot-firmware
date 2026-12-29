@@ -14,14 +14,20 @@ static float cell_scale(const joy_cal_t *cal, int ch) /* N per count of one cell
     return sqrtf(a * a + b * b);
 }
 
+float joy_cal_angle(const joy_cal_t *cal)
+{
+    float a = cell_scale(cal, 0), b = cell_scale(cal, 1);
+    /* the angle between the columns is also the one between the cells */
+    float s = fabsf(cal->m[0][0] / a * (cal->m[1][1] / b) - cal->m[0][1] / b * (cal->m[1][0] / a));
+    return (float)(asin(fmin(s, 1)) * 180.0 / M_PI);
+}
+
 bool joy_cal_usable(const joy_cal_t *cal)
 {
     float a = cell_scale(cal, 0), b = cell_scale(cal, 1);     /* a finite scale implies a finite matrix column */
     if (!isfinite(a) || !isfinite(b) || !isfinite(cal->zero0[0]) || !isfinite(cal->zero0[1])) return false;
     if (a < JOY_CAL_MIN_SCALE || b < JOY_CAL_MIN_SCALE) return false;
-    /* |sin| of the angle between the columns, which is also the angle between the cells */
-    float s = fabsf(cal->m[0][0] / a * (cal->m[1][1] / b) - cal->m[0][1] / b * (cal->m[1][0] / a));
-    return s >= JOY_CAL_MIN_SIN;
+    return joy_cal_angle(cal) >= JOY_CAL_MIN_ANGLE;
 }
 
 static void force(const joy_cal_t *cal, float d0, float d1, float *fx, float *fy)   /* counts -> N */

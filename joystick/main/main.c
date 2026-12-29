@@ -19,6 +19,7 @@ joy_core_t g_core;
 SemaphoreHandle_t g_lock;
 volatile bool g_stream;
 volatile int g_stream_div = 10;
+bool g_cal_refused;
 joy_status_t g_r5f;
 volatile uint32_t g_r5f_ms;
 joy_state_t g_last;
@@ -190,7 +191,10 @@ void app_main(void)
     s_streamq = xQueueCreate(8, sizeof(joy_state_t));
     joy_core_init(&g_core);
     joy_cal_t cal;
-    if (cal_load(&cal) == 0) joy_core_set_cal(&g_core, &cal);
+    if (cal_load(&cal) == 0) {
+        joy_core_set_cal(&g_core, &cal);
+        g_cal_refused = !g_core.cal.valid;
+    }
 
     xTaskCreate(hx_task, "hx711", 3072, NULL, 10, NULL);
     xTaskCreate(frame_task, "frame", 4096, NULL, 9, NULL);

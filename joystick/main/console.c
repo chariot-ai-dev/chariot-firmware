@@ -30,6 +30,13 @@ static const char *fit_error(int r)
     }
 }
 
+static void refused_note(void)
+{
+    if (!g_core.cal.valid && g_cal_refused)
+        printf("the stored calibration was refused: cells %.0f deg apart in it, built with %.0f. Calibrate again.\n",
+               joy_cal_angle(&g_core.cal), JOY_CELL_ANGLE_DEG);
+}
+
 static void help(void)
 {
     printf("commands:\n"
@@ -53,6 +60,7 @@ static void cmd(char *line)
         printf("seq=%u flags=0x%02x mode=%u fault=%u fx=%.2fN fy=%.2fN thr=%d str=%d age=%ums cal=%s\n",
                s.seq, s.flags, s.mode, s.fault, s.fx_cN / 100.0, s.fy_cN / 100.0, s.throttle, s.steering,
                s.age_ms, g_core.cal.valid ? "yes" : "NO");
+        refused_note();
         uint32_t age = r5f_age_ms();
         if (age != UINT32_MAX) printf("r5f: last_seq=%u state=0x%02x (%lu ms ago)\n", g_r5f.last_seq, g_r5f.state, (unsigned long)age);
         else printf("r5f: no status received\n");
@@ -106,7 +114,7 @@ static void cmd(char *line)
             printf("valid=%d M=[%.4e %.4e; %.4e %.4e] zero0=[%.0f %.0f]\n", c.valid, c.m[0][0], c.m[0][1],
                    c.m[1][0], c.m[1][1], c.zero0[0], c.zero0[1]);
         } else if (!strcmp(argv[1], "clear")) {
-            cal_erase();
+            cal_erase(); g_cal_refused = false;
             joy_cal_t none = { 0 };
             xSemaphoreTake(g_lock, portMAX_DELAY); joy_core_set_cal(&g_core, &none); xSemaphoreGive(g_lock);
             printf("calibration erased (joystick disarmed)\n");
@@ -123,6 +131,7 @@ void console_task(void *arg)
     usb_serial_jtag_vfs_use_driver();
     setvbuf(stdin, NULL, _IONBF, 0);
     printf("wc joystick ready (frame spec v1); type help\n");
+    refused_note();
     char line[96];
     for (;;) {
         if (fgets(line, sizeof line, stdin)) cmd(line);

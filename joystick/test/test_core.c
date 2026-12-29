@@ -7,10 +7,11 @@
 #endif
 #include <string.h>
 
-/* simulated stick: cell A senses along 0 deg (forward), cell B along 30 deg; 100000 counts/N */
+/* simulated stick: cell A senses along 0 deg (forward), cell B along 60 deg (the layout as told by the owner);
+ * some tests repeat at 30 and 90 deg with set_angle(). 100000 counts/N */
 #define K_COUNTS_PER_N 100000.0
 static int s_dither[2];  /* 1 count of noise per cell, like a real HX711 */
-static const double ANG[2] = { 0.0, 30.0 };
+static double ANG[2] = { 0.0, 60.0 };
 static const double Z0[2] = { 12000.0, -8000.0 };
 
 static int32_t cell_raw(int ch, double fx, double fy, double zero_shift)
@@ -21,8 +22,9 @@ static int32_t cell_raw(int ch, double fx, double fy, double zero_shift)
 
 static joy_cal_t true_cal(void)
 {
-    /* invert [cos0 sin0; cos30 sin30] / K */
-    double a = cos(0), b = sin(0), c = cos(M_PI / 6), d = sin(M_PI / 6), det = a * d - b * c;
+    /* invert [cos A, sin A; cos B, sin B] / K */
+    double a = cos(ANG[0] * M_PI / 180), b = sin(ANG[0] * M_PI / 180), c = cos(ANG[1] * M_PI / 180), d = sin(ANG[1] * M_PI / 180);
+    double det = a * d - b * c;
     joy_cal_t cal = { .valid = true };
     cal.m[0][0] = (float)(d / det / K_COUNTS_PER_N);  cal.m[0][1] = (float)(-b / det / K_COUNTS_PER_N);
     cal.m[1][0] = (float)(-c / det / K_COUNTS_PER_N); cal.m[1][1] = (float)(a / det / K_COUNTS_PER_N);
@@ -89,15 +91,19 @@ static void boot_arms_after_stable_zero(void)
     CHECK_NEAR(o.fx, 0, 0.01); CHECK_NEAR(o.fy, 0, 0.01);
 }
 
-static void force_through_the_30_degree_matrix(void)
+static void force_through_the_matrix_at_any_angle(void)
 {
-    sim_t s; sim_init(&s, true); arm(&s);
-    s.grip = true; s.fx = 4.0; s.fy = -3.0;
-    joy_out_t o = sim_run(&s, 100);
-    CHECK_NEAR(o.fx, 4.0, 0.01);
-    CHECK_NEAR(o.fy, -3.0, 0.01);
-    CHECK(o.throttle > 0);
-    CHECK(o.steering < 0);
+    for (int a = 30; a <= 90; a += 30) {
+        ANG[1] = a;
+        sim_t s; sim_init(&s, true); s.c.cal.valid = true; arm(&s);   /* 30 deg is refused as a stored layout */
+        s.grip = true; s.fx = 4.0; s.fy = -3.0;
+        joy_out_t o = sim_run(&s, 100);
+        CHECK_NEAR(o.fx, 4.0, 0.01);
+        CHECK_NEAR(o.fy, -3.0, 0.01);
+        CHECK(o.throttle > 0);
+        CHECK(o.steering < 0);
+    }
+    ANG[1] = 60;
 }
 
 static void grip_released_means_zero_output(void)
@@ -363,7 +369,7 @@ static void calibration_fit_refuses_a_non_finite_matrix(void)
         joy_calfit_t f; joy_calfit_init(&f);
         for (int i = 0; i < 4; i++) {
             double th = i * M_PI / 2;
-            CHECK(joy_calfit_add(&f, (float)cos(th), (float)cos(th - M_PI / 6), 9.81f, 90.0f * i) == 0);
+            CHECK(joy_calfit_add(&f, (float)cos(th), (float)cos(th - ANG[1] * M_PI / 180), 9.81f, 90.0f * i) == 0);
         }
         f.sfr[0][0] = k < 3 ? BAD[k] : 1e300;                 /* k = 3: finite sums, the matrix overflows */
         float m[2][2] = { { 1, 2 }, { 3, 4 } };
@@ -829,13 +835,31 @@ static void isolated_corrupt_samples_do_not_disturb_a_push(void)
 static void easing_off_quickly_does_not_fault(void)
 {
     for (int deg = 0; deg < 360; deg += 5) {                  /* 15 to 5 N in 20 ms, by a perfectly steady hand */
-        if (fabs(cos(deg * M_PI / 180)) < 0.3 || fabs(cos((deg - 30) * M_PI / 180)) < 0.3) continue;
+        if (fabs(cos(deg * M_PI / 180)) < 0.3 || fabs(cos((deg - ANG[1]) * M_PI / 180)) < 0.3) continue;
         real_t r; real_init(&r, (uint32_t)(deg + 1)); r.hand = 0; real_arm(&r);
         real_push(&r, 15, deg, 200); real_run(&r, 700);
         real_push(&r, 5, deg, 20); real_run(&r, 1000);
         CHECK(r.o.fault == JOY_FAULT_NONE);
         CHECK_NEAR(r.o.mag, 5, 0.1);
     }
+}
+
+static void calibration_of_the_old_layout_is_refused(void)
+{
+    const double ang[] = { 30, 40, -30, 150, 50, 60, 70, 90, 120 };
+    for (int i = 0; i < 9; i++) {
+        ANG[1] = ang[i];
+        joy_cal_t cal = true_cal();
+        joy_calfit_t f; joy_calfit_init(&f);
+        for (int k = 0; k < 8; k++) { float r[2]; cal_reading(9.81, 45 * k, r); joy_calfit_add(&f, r[0], r[1], 9.81f, 45.0f * k); }
+        float m[2][2];
+        CHECK_NEAR(joy_cal_angle(&cal), fabs(sin(ang[i] * M_PI / 180)) == 1 ? 90 : asin(fabs(sin(ang[i] * M_PI / 180))) * 180 / M_PI, 0.1);
+        CHECK(joy_cal_usable(&cal) == (i >= 4));              /* 45 deg and more apart */
+        CHECK((joy_calfit_solve(&f, m) == 0) == (i >= 4));
+        sim_t s; sim_init(&s, true); joy_out_t o = sim_run(&s, 2000);
+        CHECK(o.fault == (i >= 4 ? JOY_FAULT_NONE : JOY_FAULT_NO_CAL));
+    }
+    ANG[1] = 60;
 }
 
 static void outputs_fit_the_frame(void)
@@ -852,7 +876,7 @@ int main(void)
 {
     RUN(no_calibration_never_drives);
     RUN(boot_arms_after_stable_zero);
-    RUN(force_through_the_30_degree_matrix);
+    RUN(force_through_the_matrix_at_any_angle);
     RUN(grip_released_means_zero_output);
     RUN(deadband_and_shaping);
     RUN(saturation_faults_and_latches);
@@ -892,6 +916,7 @@ int main(void)
     RUN(stuck_low_under_load_stops_at_once);
     RUN(isolated_corrupt_samples_do_not_disturb_a_push);
     RUN(easing_off_quickly_does_not_fault);
+    RUN(calibration_of_the_old_layout_is_refused);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }

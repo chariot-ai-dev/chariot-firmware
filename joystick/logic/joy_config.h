@@ -27,8 +27,8 @@
 
 /* Loss of one cell (excitation or wire lost, DOUT stuck): its reading goes flat at some level while the other
  * one still sees the hand. A hand is never this steady on one axis while it moves the other. */
-#define JOY_FLAT_N           0.04f    /* flat = peak-to-peak within this: 3 x that of the noisiest acceptable cell
-                                       * (sd 100 counts at about 2e-5 N/count, 6.6 sd = 0.013 N) */
+#define JOY_FLAT_N           0.04f    /* flat = peak-to-peak within this: 5 x that of the noisiest acceptable cell
+                                       * (sd 100 counts at about 1.2e-5 N/count, 6.6 sd = 0.008 N) */
 #define JOY_LOSS_DROP_N      JOY_DEADBAND_N  /* a drop of one cell alone that counts: less cannot drive the chair by itself */
 #define JOY_LOSS_N           3.0f     /* change of the other cell against a flat one: 2 x deadband, < 10 % output; lower
                                        * limits stop pushes that happen to run straight across one cell */
@@ -57,7 +57,8 @@
 #define JOY_CAL_STEADY_FRAC  0.05f    /* peak-to-peak of the window / response to the weight: bounds the error of the mean */
 #define JOY_CAL_RESIDUAL     0.15f    /* a point may miss the fit by this part of the largest force: strings off by
                                        * 5 deg cost up to 13 %, two of the 8 directions swapped at least 70 % */
-#define JOY_CAL_MIN_SIN      0.26f    /* cells at least 15 deg apart: half of the 30 as built */
+#define JOY_CELL_ANGLE_DEG   60.0f    /* between the two cells, as told by the owner; not measured yet */
+#define JOY_CAL_MIN_ANGLE    45.0f    /* a calibration with the cells closer is refused: halfway to the 30 deg of the old layout */
 #define JOY_CAL_MIN_SCALE    (JOY_CELL_FS_N / JOY_SAT_LIMIT)  /* N per count: a smaller one saturates below the cell's full scale */
 
 #endif

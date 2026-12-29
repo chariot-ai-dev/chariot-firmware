@@ -17,6 +17,7 @@ typedef struct {
     float zero0[JOY_NCH];   /* factory zero (counts) recorded at calibration */
     bool valid;
 } joy_cal_t;
+float joy_cal_angle(const joy_cal_t *cal);  /* deg between the cells according to the matrix, 0..90 (120 reads as 60) */
 bool joy_cal_usable(const joy_cal_t *cal);  /* finite, not (near) singular, not too small to drive */
 
 typedef struct {
