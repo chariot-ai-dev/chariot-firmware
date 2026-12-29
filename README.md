@@ -25,3 +25,9 @@ L1 integration: R5F image, ArduRover parameter baselines, bench and HIL fixtures
 - Depends only on `chariot-contracts`, the pinned platform (Theia/Artheia), and libraries approved in `chariot/manifests/dependencies.yaml`. No production dependency on chariot-workbench, chariot-testing or chariot-learning.
 - System compositions live in the `chariot` master, not here.
 - No binaries, model weights, datasets or key material in Git: artefacts are referenced by id and hash.
+
+## Licence
+
+Apache-2.0 ([LICENSE](LICENSE)), except `board/k3-j721e-ai64-ethfw-noserdes.dtso`, which derives from a Texas Instruments
+file and keeps its licence, GPL-2.0-only OR MIT. `build/` fetches ArduPilot (GPL-3.0) and Zephyr (Apache-2.0); a built R5F
+image contains ArduPilot and falls under GPL-3.0.

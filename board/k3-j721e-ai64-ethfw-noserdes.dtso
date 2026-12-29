@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+// Derived from Texas Instruments' k3-j721e-evm-ethfw.dtso:
+// Copyright (C) 2024-2025 Texas Instruments Incorporated - https://www.ti.com/
 // k3-j721e-ai64-ethfw-noserdes.dtso (pascal, 2026-11-18)
 // = TI 11.02.02.05 k3-j721e-evm-ethfw.dtbo WITHOUT its serdes_ln_ctrl fragment (that one re-maps the SerDes lanes
 //   for TI's EVM and kills USB3 on the AI-64 and the SK: "cdns-sierra-phy 5020000.serdes: Timeout waiting for PHY status ready").
