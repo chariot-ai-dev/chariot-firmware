@@ -25,7 +25,12 @@ static void state_roundtrip(void)
     for (size_t i = 0; i < sizeof buf; i++) type = joy_parser_push(&p, buf[i]);
     CHECK(type == JOY_TYPE_STATE);
     CHECK(joy_decode_state(joy_parser_payload(&p), joy_parser_len(&p), &d) == 0);
-    CHECK(memcmp(&s, &d, sizeof s) == 0);
+    /* field by field: joy_state_t ends in a padding byte that no assignment has to set, so memcmp of
+       the structs compares stack garbage */
+    CHECK(d.seq == s.seq && d.flags == s.flags && d.mode == s.mode && d.fault == s.fault);
+    CHECK(d.fx_cN == s.fx_cN && d.fy_cN == s.fy_cN);
+    CHECK(d.throttle == s.throttle && d.steering == s.steering);
+    CHECK(d.age_ms == s.age_ms);
 }
 
 static void status_roundtrip(void)
