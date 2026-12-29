@@ -31,7 +31,8 @@ static joy_cal_t true_cal(void)
 }
 
 typedef struct { joy_core_t c; uint32_t t; double next_sample; double fx, fy, shift; bool grip, btn;
-                 bool stop_a; int32_t force_raw_a; bool use_force_raw_a; bool noise_a; int flip; } sim_t;
+                 bool stop_a; int32_t force_raw_a; bool use_force_raw_a; bool noise_a; int flip;
+                 uint32_t t0; /* added to every time the core sees */ } sim_t;
 
 static void sim_init(sim_t *s, bool with_cal)
 {
@@ -50,11 +51,11 @@ static joy_out_t sim_run(sim_t *s, uint32_t ms)
             uint32_t ts = (uint32_t)s->next_sample;
             int32_t ra = s->use_force_raw_a ? s->force_raw_a : cell_raw(0, s->fx, s->fy, s->shift);
             if (s->noise_a) ra = (int32_t)(Z0[0] + ((s->flip++ & 1) ? 1500000 : -1500000)); /* open input */
-            if (!s->stop_a) joy_core_sample(&s->c, 0, ra, ts);
-            joy_core_sample(&s->c, 1, cell_raw(1, s->fx, s->fy, s->shift), ts);
+            if (!s->stop_a) joy_core_sample(&s->c, 0, ra, s->t0 + ts);
+            joy_core_sample(&s->c, 1, cell_raw(1, s->fx, s->fy, s->shift), s->t0 + ts);
             s->next_sample += 12.5;
         }
-        joy_core_step(&s->c, s->t, s->grip, s->btn, &o);
+        joy_core_step(&s->c, s->t0 + s->t, s->grip, s->btn, &o);
     }
     return o;
 }
@@ -372,6 +373,62 @@ static void calibration_fit_refuses_a_non_finite_matrix(void)
     }
 }
 
+/* armed and driving; the newest sample of both cells is stamped `lead` ms after s.t */
+static joy_out_t step_with_lead(uint32_t t0, uint32_t lead)
+{
+    sim_t s; sim_init(&s, true); s.t0 = t0; arm(&s);
+    s.grip = true; s.fx = 6;
+    joy_out_t o = sim_run(&s, 100);
+    CHECK(o.throttle > 0);
+    for (int ch = 0; ch < 2; ch++) joy_core_sample(&s.c, ch, cell_raw(ch, 6, 0, 0), t0 + s.t + lead);
+    joy_core_step(&s.c, t0 + s.t, true, false, &o);
+    return o;
+}
+
+/* sim times: arm() ends at 1500 with a sample at 1500, step_with_lead() steps at 1600 */
+static void sample_just_ahead_of_the_step_is_fresh(void)
+{
+    const uint32_t leads[] = { 0, 1, JOY_AHEAD_MS }, t0s[] = { 0, 0u - 1600u, 0u - 1601u, 0u - 1605u };
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 4; j++) {
+            joy_out_t o = step_with_lead(t0s[j], leads[i]);
+            CHECK(o.fault == JOY_FAULT_NONE);
+            CHECK(o.flags & JOY_F_ARMED);
+            CHECK(o.throttle > 0);
+            CHECK(o.age_ms == 0);
+        }
+}
+
+static void sample_far_ahead_of_the_step_faults(void)
+{
+    const uint32_t leads[] = { JOY_AHEAD_MS + 1, 1000, 0x7FFFFFFFu, 0x80000000u, 0u - JOY_STALE_MS - 1u };
+    for (int i = 0; i < 5; i++) {
+        joy_out_t o = step_with_lead(0, leads[i]);
+        CHECK(o.fault == JOY_FAULT_STALE_A);
+        CHECK(!(o.flags & JOY_F_ARMED));
+        CHECK(o.throttle == 0 && o.steering == 0);
+    }
+}
+
+static void old_sample_faults_after_30_ms_across_the_wrap(void)
+{
+    for (uint32_t k = 0; k <= 40; k++) {                      /* the clock wraps k ms after the last sample */
+        sim_t s; sim_init(&s, true); s.t0 = 0u - 1500u - k; arm(&s);
+        s.grip = true;
+        joy_out_t o;
+        for (uint32_t age = 1; age <= JOY_STALE_MS; age++) {
+            joy_core_step(&s.c, s.t0 + s.t + age, true, false, &o);
+            CHECK(o.fault == JOY_FAULT_NONE);
+            CHECK(o.age_ms == age);
+        }
+        joy_core_step(&s.c, s.t0 + s.t + JOY_STALE_MS + 1, true, false, &o);
+        CHECK(o.fault == JOY_FAULT_STALE_A);
+        CHECK(!(o.flags & JOY_F_ARMED));
+        CHECK(o.throttle == 0 && o.steering == 0);
+        CHECK(o.age_ms == JOY_STALE_MS + 1);
+    }
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
@@ -405,6 +462,9 @@ int main(void)
     RUN(non_finite_force_faults);
     RUN(calibration_refuses_non_finite_points);
     RUN(calibration_fit_refuses_a_non_finite_matrix);
+    RUN(sample_just_ahead_of_the_step_is_fresh);
+    RUN(sample_far_ahead_of_the_step_faults);
+    RUN(old_sample_faults_after_30_ms_across_the_wrap);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }

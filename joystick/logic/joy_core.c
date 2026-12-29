@@ -111,6 +111,15 @@ static bool button_edge(joy_core_t *c, bool level)
     return level;            /* press = rising edge of the debounced level */
 }
 
+/* ms since the last sample of a channel, right across the 32-bit wrap; UINT32_MAX = never. A sample
+ * stamped a little after now_ms has age 0; further ahead the difference stays huge, so it is stale. */
+static uint32_t sample_age(const joy_core_t *c, int ch, uint32_t now_ms)
+{
+    if (!c->have[ch]) return UINT32_MAX;
+    if (c->last_t[ch] - now_ms <= JOY_AHEAD_MS) return 0;
+    return now_ms - c->last_t[ch];
+}
+
 void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_out_t *o)
 {
     memset(o, 0, sizeof *o);
@@ -118,17 +127,17 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
     /* faults found by the sampler */
     if (c->pending_fault) { set_fault(c, c->pending_fault); c->pending_fault = 0; }
     /* staleness */
-    uint32_t newest = 0;
+    uint32_t newest_age = UINT32_MAX;
+    bool stale = false;
     for (int ch = 0; ch < JOY_NCH; ch++) {
-        if (!c->have[ch] || now_ms - c->last_t[ch] > JOY_STALE_MS) {
+        uint32_t age = sample_age(c, ch, now_ms);
+        if (age > JOY_STALE_MS) {
+            stale = true;
             if (c->armed || c->fault != JOY_FAULT_BOOT || c->have[ch])
                 set_fault(c, (uint8_t)(JOY_FAULT_STALE_A + ch));
         }
-        if (c->have[ch] && c->last_t[ch] > newest) newest = c->last_t[ch];
+        if (age < newest_age) newest_age = age;
     }
-    bool stale = false;
-    for (int ch = 0; ch < JOY_NCH; ch++)
-        if (!c->have[ch] || now_ms - c->last_t[ch] > JOY_STALE_MS) stale = true;
     if (!c->cal.valid) { c->armed = false; c->fault = JOY_FAULT_NO_CAL; }
 
     /* (re-)arm: only with the grip released, data fresh, calibration present */
@@ -180,12 +189,7 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
                          (c->cal.valid ? JOY_F_CALIBRATED : 0) | (zeroing ? JOY_F_ZEROING : 0) |
                          ((int32_t)(c->reject_until - now_ms) > 0 ? JOY_F_MODE_REJECTED : 0) |
                          (mag > JOY_OVERLOAD_N ? JOY_F_OVERLOAD : 0));
-    if (newest && now_ms >= newest) {
-        uint32_t age = now_ms - newest;
-        o->age_ms = age > 255 ? 255 : (uint8_t)age;
-    } else {
-        o->age_ms = 255;
-    }
+    o->age_ms = newest_age > 255 ? 255 : (uint8_t)newest_age;
     if (grip && c->armed && c->fault == JOY_FAULT_NONE && !stale)
         joy_shape(fx, fy, c->mode, &o->throttle, &o->steering);
     c->last_step = now_ms;

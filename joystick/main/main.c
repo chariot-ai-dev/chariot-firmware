@@ -26,6 +26,14 @@ static QueueHandle_t s_streamq;
 
 uint32_t app_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+/* ms since the last R5F_STATUS, UINT32_MAX = never. The stamp is read before the time: the other
+ * way round, a status arriving in between would wrap the age. */
+uint32_t r5f_age_ms(void)
+{
+    uint32_t t = g_r5f_ms;
+    return t ? app_ms() - t : UINT32_MAX;
+}
+
 /* ---- calibration in NVS ---- */
 int cal_load(joy_cal_t *cal)
 {
@@ -86,7 +94,7 @@ static void led_update(const joy_out_t *o, uint32_t now)
     if (o->flags & JOY_F_FAULT) { ws2812_set(blink ? 255 : 0, 0, 0); return; }
     if (o->flags & JOY_F_MODE_REJECTED) { ws2812_set(blink ? 200 : 0, blink ? 200 : 0, blink ? 200 : 0); return; }
     if (o->flags & JOY_F_ZEROING) { ws2812_set(20, 20, 20); return; }
-    bool r5f_fresh = g_r5f_ms && now - g_r5f_ms < 1000;
+    bool r5f_fresh = r5f_age_ms() < 1000;
     if (r5f_fresh && (g_r5f.state & (JOY_S_REMOTE_STOP | JOY_S_ESTOP_OPEN))) {   /* chair stopped from outside */
         ws2812_set(blink ? 200 : 40, 0, blink ? 200 : 40); return;
     }
@@ -106,11 +114,11 @@ static void frame_task(void *arg)
     uint8_t seq = 0, buf[JOY_STATE_FRAME_BYTES];
     for (;;) {
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
-        uint32_t now = app_ms();
         bool grip = gpio_get_level(PIN_GRIP) == 1;
         bool button = gpio_get_level(PIN_BUTTON) == 0;
         joy_out_t o;
         xSemaphoreTake(g_lock, portMAX_DELAY);
+        uint32_t now = app_ms();     /* under the lock: no stored sample can be newer */
         joy_core_step(&g_core, now, grip, button, &o);
         xSemaphoreGive(g_lock);
         joy_state_t s = { .seq = seq++, .flags = o.flags, .mode = o.mode, .fault = o.fault,
@@ -136,7 +144,7 @@ static void stream_task(void *arg)
         if (xQueueReceive(s_streamq, &s, portMAX_DELAY) == pdTRUE)
             printf("J seq=%u fl=0x%02x mode=%u fault=%u fx=%.2f fy=%.2f thr=%d str=%d age=%u r5f=0x%02x\n",
                    s.seq, s.flags, s.mode, s.fault, s.fx_cN / 100.0, s.fy_cN / 100.0, s.throttle, s.steering,
-                   s.age_ms, (g_r5f_ms && app_ms() - g_r5f_ms < 1000) ? g_r5f.state : 0xFF);
+                   s.age_ms, r5f_age_ms() < 1000 ? g_r5f.state : 0xFF);
 }
 
 /* ---- R5F_STATUS receiver (informational) ---- */

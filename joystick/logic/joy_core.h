@@ -4,6 +4,7 @@
  * Use: joy_core_init(); joy_core_set_cal() with stored calibration; then
  *   joy_core_sample(ch, raw, t_ms)   for every HX711 conversion (any thread, under a lock)
  *   joy_core_step(now_ms, grip, button, &out) every 10 ms -> fill a JOY_STATE frame from out.
+ *     Read now_ms under the same lock: a time from before it can be older than the newest sample.
  */
 #ifndef JOY_CORE_H
 #define JOY_CORE_H

@@ -17,6 +17,7 @@ extern volatile uint32_t g_r5f_ms;   /* when it arrived (0 = never) */
 extern joy_state_t g_last;           /* last frame sent */
 
 uint32_t app_ms(void);
+uint32_t r5f_age_ms(void);           /* since the last R5F_STATUS, UINT32_MAX = never */
 int cal_load(joy_cal_t *cal);
 int cal_save(const joy_cal_t *cal);
 int cal_erase(void);

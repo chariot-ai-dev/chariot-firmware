@@ -6,6 +6,7 @@
 #define JOY_SAMPLE_PERIOD_MS 12.5f    /* HX711 at 80 SPS */
 #define JOY_STEP_MS          10.0f    /* joy_core_step() period (100 Hz frames) */
 #define JOY_STALE_MS         30u      /* no sample for this long -> STALE */
+#define JOY_AHEAD_MS         10u      /* a sample stamped up to one step after the step's own time is fresh; more is a clock error -> STALE */
 #define JOY_SAT_LIMIT        8300000L /* |raw| >= this -> saturated (full scale 8388607) */
 
 #define JOY_ZERO_WINDOW      80       /* samples (1 s at 80 SPS) for zero capture */
