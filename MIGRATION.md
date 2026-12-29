@@ -156,6 +156,10 @@ A review of items 5 to 10, and the real layout of the cells, led to items 11 to 
 16. **Added: `log on`** prints every raw sample; the README lists what to record.
 17. Items 5 and 8 above describe the earlier rule and limits; where they differ, the README is right.
 
+Evidence for items 11 to 17 (2026-12-29): the new tests fail before each fix. 27 frame checks and 73,977 core checks pass in 5
+runs at each of `-O0`, `-O1`, `-O2`, `-O3` and `-Os` (gcc, ASan and UBSan). The target build succeeds with 0 warnings;
+`wc_joystick.bin` is 250,848 bytes. `logic/joy_frame.{c,h}` are unchanged.
+
 Untested: the console, log and NVS code in `main/`, and all thresholds with real cells, a real HX711 and a real hand.
 
 ### Not tested
