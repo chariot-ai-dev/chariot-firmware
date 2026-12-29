@@ -18,7 +18,7 @@
 - `joystick/README.md`: links to the frame spec and the design now point at chariot-device; the ESP-IDF path is `$IDF_PATH`.
 - `joystick/test/test_frame.c`: an intermittent failure fixed (below).
 - CI: `.github/workflows/check.yml` (host tests, hygiene) and `joystick-esp32c3.yml` (target build, on changes to `joystick/`).
-- The firmware sources (`logic/`, `main/`) are as imported. Their comments still say `docs/JOYSTICK-FRAME.md` and
+- The firmware sources (`logic/`, `main/`) are as imported except for the two fixes in items 3 and 4 below. Their comments still say `docs/JOYSTICK-FRAME.md` and
   `docs/DESIGN.md`: those files are in chariot-device (`joystick/JOYSTICK-FRAME.md`, `docs/DESIGN.md`).
 
 ### Evidence (pascal, 2026-12-29)
@@ -59,34 +59,41 @@ Compared by reading; the two ends have not been connected.
 - The receiver has its own copy of `joy_frame.{c,h}`, identical except for one added header line in each. The two files
   are left untouched here so that the copies stay comparable. A sync check comes when the fork is pinned.
 
-### Known, not fixed here
+### Known at the import
 
-A behaviour change in this firmware needs its own review.
+A behaviour change in this firmware needs its own review. Items 1 and 2 are open; 3 and 4 are fixed.
 
 1. **`OVERVOLT` is never sent.** `R5F_STATUS` state bit 3 is specified, but the receiver never sets it, although its
    motor layer tracks over-voltage. The status frame is informational, and the stick does not use this bit.
 2. **The sample age is not used by the receiver.** It decodes `age` and ignores it (the spec's rules do not require it).
    Old samples in fresh frames are caught only by the stick's own 30 ms STALE check.
-3. **The stick accepts a non-finite calibration.** `cal add 0 nan` and `cal add 0 inf` parse, and the fit then succeeds
-   with a NaN matrix. `cal add nan <grams>` also counts as a new direction every time, which defeats the
-   four-direction minimum. `cal save` and the load from NVS do not check the values either.
-   - Reproduced on the host: the core arms with fault 0 and gives throttle 0 and steering NaN. The noise-jump,
-     zero-stability and zero-range checks cannot trip, because every comparison with NaN is false.
-   - On the ESP32: **not executed.** Reading the disassembly of this build and of the C3 ROM float routines (revisions
-     0, 101 and 3), NaN passes the clamp and converts to 0 or -1 of 1000: a stick that reports ARMED and no fault but does not
-     drive. This holds for this compiler and ROM only; in C the conversion is undefined.
-   - Fix: reject non-finite (and implausible) force, direction and matrix values in `joy_calfit_add` and
-     `joy_calfit_solve`; have `joy_core_set_cal` treat a non-finite calibration as absent (fault NO_CAL), which also covers
-     NVS; send 0 with a fault if a computed force is not finite.
-   - Test: NaN, +inf and -inf in each of force, direction, matrix and zero; expect the fit refused, fault NO_CAL, not
-     ARMED, throttle and steering 0.
-4. **A sample stamped after the step's own time reads as stale.** `frame_task` takes `now` before it takes the lock. If
-   the higher-priority HX711 task stores a sample with a later millisecond in between (for example while the console holds the
-   lock), `now - last_t` wraps and the core latches STALE.
-   - Reproduced on the host for the core (a sample 1 ms ahead gives fault 3, not ARMED). That the tasks can interleave
-     this way is read from the source; it has not been seen on a chip.
-   - It fails safe, since the output is 0, but it would stop the chair until the grip is released.
-   - Fix: take `now` under the lock. Test: a sample 1 ms ahead of the step must not fault.
+3. **Fixed in `743ac16`: the stick accepted a non-finite calibration.** `cal add 0 nan` and `cal add 0 inf` parsed, the
+   fit succeeded with a NaN matrix, and the core armed with fault 0, throttle 0 and steering NaN: no plausibility
+   check can trip, because every comparison with NaN is false. `cal save` and the load from NVS did not check either.
+   - Now: `joy_calfit_add` refuses a non-finite point, `joy_calfit_solve` refuses a non-finite result and then leaves the
+     caller's matrix untouched, and `cal_save` refuses to store one. `joy_core_set_cal` treats a calibration with a
+     non-finite matrix, N-per-count scale or factory zero as absent (NO_CAL), which covers NVS. A non-finite computed
+     force gives zero output and latches NO_CAL.
+   - No plausibility limit beyond finiteness was added. A finite but useless calibration is still accepted: four points
+     of 0 g give a zero matrix, which arms with no fault and does not drive (reproduced on the host).
+   - Tested on the host: NaN, +inf and -inf in each point value, matrix element and factory zero, and in the
+     captured zero; overflow of the scale, the force and the fit. These tests fail on the code before the fix.
+   - Untested: the console, `cal_save` and the NVS load in `main/` (compiled and read only), and anything on an ESP32.
+4. **Fixed in `5d6dc09`: a sample stamped after the step's own time read as stale.** `frame_task` took `now` before the
+   lock; a sample stored in between with a later millisecond wrapped the age and latched STALE. It failed safe, but
+   would have stopped the chair until the grip was released.
+   - Now: `frame_task` takes `now` under the lock. The core also gives a sample up to 10 ms ahead (one step,
+     `JOY_AHEAD_MS`) an age of 0; one further ahead still faults as STALE.
+   - Also fixed: the frame's age field read 255 around the 32-bit millisecond wrap, and the age of the last
+     `R5F_STATUS` (LED, console, text stream) could wrap in the same way.
+   - Tested on the host: samples 0, 1 and 10 ms ahead do not fault, 11 ms and more do; an old sample is accepted at
+     30 ms and faults at 31 ms, with the clock wrapping 0 to 40 ms after it.
+   - Untested: the task interleaving itself, the time under the lock in `frame_task`, and the `R5F_STATUS` age. They
+     are in `main/`, compiled and read only; the race has never been seen on a chip.
+
+Evidence for both fixes (pascal, 2026-12-29): 27 frame checks and 3037 core checks pass in 100 runs at each of `-O0`,
+`-O1`, `-O2`, `-O3` and `-Os` (gcc, ASan and UBSan). The target build succeeds with 0 warnings; `wc_joystick.bin` is
+232,640 bytes (0x38cc0). `logic/joy_frame.{c,h}` are unchanged.
 
 ### Not tested
 
