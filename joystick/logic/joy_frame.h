@@ -15,7 +15,8 @@
 #define JOY_STATUS_FRAME_BYTES (4 + JOY_STATUS_LEN + 2)
 
 enum { JOY_F_GRIP = 1u << 0, JOY_F_ARMED = 1u << 1, JOY_F_FAULT = 1u << 2, JOY_F_CALIBRATED = 1u << 3,
-       JOY_F_ZEROING = 1u << 4, JOY_F_MODE_REJECTED = 1u << 5, JOY_F_OVERLOAD = 1u << 6 };
+       JOY_F_ZEROING = 1u << 4, JOY_F_MODE_REJECTED = 1u << 5, JOY_F_OVERLOAD = 1u << 6,
+       JOY_F_NOT_NEUTRAL = 1u << 7 }; /* from the closing of the grip until the force has been neutral long enough */
 enum { JOY_MODE_FORWARD = 0, JOY_MODE_BACK = 1, JOY_MODE_PIVOT = 2 };
 enum { JOY_FAULT_NONE = 0, JOY_FAULT_SAT_A, JOY_FAULT_SAT_B, JOY_FAULT_STALE_A, JOY_FAULT_STALE_B,
        JOY_FAULT_NOISE_A, JOY_FAULT_NOISE_B, JOY_FAULT_ZERO_RANGE, JOY_FAULT_NO_CAL, JOY_FAULT_BOOT };
