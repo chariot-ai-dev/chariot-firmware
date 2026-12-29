@@ -30,13 +30,15 @@ typedef struct {
 typedef struct {
     joy_cal_t cal;
     /* per channel */
-    int32_t last_raw[JOY_NCH];
+    int32_t last_raw[JOY_NCH], prev_raw[JOY_NCH];
+    int32_t val[JOY_NCH];   /* median of the last 3 raw values: an isolated corrupt sample never gets through */
     uint32_t last_t[JOY_NCH];
     bool have[JOY_NCH];
     int32_t win[JOY_NCH][JOY_ZERO_WINDOW];
     int win_n[JOY_NCH], win_i[JOY_NCH];
     float zero[JOY_NCH], zero_cap[JOY_NCH];   /* tracked, and as captured */
-    int jumps[JOY_NCH];
+    int jump_dir[JOY_NCH], jump_age[JOY_NCH];   /* last jump: sign, samples ago */
+    int spikes[JOY_NCH];    /* leaky count */
     int same[JOY_NCH];
     uint8_t pending_fault;  /* set by sample(), consumed by step() */
     /* state */

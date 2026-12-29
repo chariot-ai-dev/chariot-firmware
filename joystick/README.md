@@ -29,9 +29,11 @@ make -C test test                        # host tests, no hardware
   HX711 fresh (sample within 30 ms). The R5F additionally checks the hard-wired grip line.
 * Faults latch until the grip is released AND a new zero is captured (1 s of stable, unloaded
   readings within 10 % FS of the factory zero): saturation (open bridge / burn-out resistor),
-  implausible jumps (> 5 N between samples, 3 in a row), a frozen value (40 identical samples),
+  corrupt samples (jumps of > 5 N up and back within 2 samples, 3 in a row or more than 1 in 30), a frozen value (40 identical samples),
   a stale channel, zero out of range, no calibration. A calibration that is not usable (a
   non-finite value, a zero or near-singular matrix) counts as none, and a non-finite computed force also reports NO_CAL.
+* The force comes from the median of the last 3 samples of each cell, so an isolated corrupt sample
+  never reaches the output, whether or not it is frequent enough to be a fault.
 * Slow zero tracking (tau 10 s) only while the grip is released and the residual force is
   below 0.5 N, and never more than 1 N from the captured zero: a load that was tracked and then
   goes away leaves less than the deadband.

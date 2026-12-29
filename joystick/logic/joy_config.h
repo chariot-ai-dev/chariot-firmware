@@ -18,8 +18,11 @@
 #define JOY_TRACK_TOTAL_N    1.00f    /* re-zero at most this far from the captured zero: deadband - JOY_TRACK_LIMIT_N, so
                                        * a load that was tracked and then goes away stays inside the deadband */
 
-#define JOY_NOISE_JUMP_N     5.0f     /* sample-to-sample jump that is not a hand */
-#define JOY_NOISE_COUNT      3        /* consecutive jumps -> NOISE fault */
+/* A jump up and back within 1 or 2 samples is a corrupt sample: the HX711 settles over 4 samples, so a
+ * real force comes and goes in steps of one sign. A fast push or release is a row of jumps with one sign. */
+#define JOY_NOISE_JUMP_N     5.0f     /* sample-to-sample jump that counts */
+#define JOY_NOISE_SPIKE      30       /* a spike adds this, every sample takes 1 away: more than 1 in 30 is a fault */
+#define JOY_NOISE_LIMIT      75       /* NOISE fault: the third spike in a row, or 3 within 15 samples */
 #define JOY_FROZEN_COUNT     40       /* identical raw values in a row (0.5 s) -> NOISE fault: a live bridge always shows noise */
 
 #define JOY_CELL_FS_N        19.6f    /* 2 kg cell */

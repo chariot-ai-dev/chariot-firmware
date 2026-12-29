@@ -53,20 +53,34 @@ static void set_fault(joy_core_t *c, uint8_t f)
     for (int ch = 0; ch < JOY_NCH; ch++) c->win_n[ch] = c->win_i[ch] = 0;   /* the next zero needs 1 s of new data */
 }
 
+static int32_t median3(int32_t a, int32_t b, int32_t c)
+{
+    int32_t lo = a < b ? a : b, hi = a < b ? b : a;
+    return c < lo ? lo : c > hi ? hi : c;
+}
+
 void joy_core_sample(joy_core_t *c, int ch, int32_t raw, uint32_t t_ms)
 {
     if (ch < 0 || ch >= JOY_NCH) return;
     if (raw >= JOY_SAT_LIMIT || raw <= -JOY_SAT_LIMIT) {
         if (!c->pending_fault) c->pending_fault = (uint8_t)(JOY_FAULT_SAT_A + ch);
     } else if (c->have[ch] && c->cal.valid) {
-        float jump = fabsf((float)(raw - c->last_raw[ch])) * cell_scale(&c->cal, ch);
-        c->jumps[ch] = jump > JOY_NOISE_JUMP_N ? c->jumps[ch] + 1 : 0;
-        if (c->jumps[ch] >= JOY_NOISE_COUNT && !c->pending_fault)
+        float jump = (float)(raw - c->last_raw[ch]) * cell_scale(&c->cal, ch);
+        int dir = jump > JOY_NOISE_JUMP_N ? 1 : jump < -JOY_NOISE_JUMP_N ? -1 : 0;
+        c->jump_age[ch]++;
+        if (c->spikes[ch]) c->spikes[ch]--;
+        if (dir) {
+            if (dir == -c->jump_dir[ch] && c->jump_age[ch] <= 2) c->spikes[ch] += JOY_NOISE_SPIKE;
+            c->jump_dir[ch] = dir; c->jump_age[ch] = 0;
+        }
+        if (c->spikes[ch] >= JOY_NOISE_LIMIT && !c->pending_fault)
             c->pending_fault = (uint8_t)(JOY_FAULT_NOISE_A + ch);
     }
     c->same[ch] = (c->have[ch] && raw == c->last_raw[ch]) ? c->same[ch] + 1 : 0;
     if (c->same[ch] >= JOY_FROZEN_COUNT && !c->pending_fault)
         c->pending_fault = (uint8_t)(JOY_FAULT_NOISE_A + ch);   /* frozen value: DOUT stuck low */
+    c->val[ch] = c->win_n[ch] >= 2 ? median3(raw, c->last_raw[ch], c->prev_raw[ch]) : raw;
+    c->prev_raw[ch] = c->last_raw[ch];
     c->last_raw[ch] = raw;
     c->last_t[ch] = t_ms;
     c->have[ch] = true;
@@ -181,7 +195,7 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
     /* force */
     float fx = 0, fy = 0;
     if (c->zero_valid && !stale) {
-        float d0 = (float)c->last_raw[0] - c->zero[0], d1 = (float)c->last_raw[1] - c->zero[1];
+        float d0 = (float)c->val[0] - c->zero[0], d1 = (float)c->val[1] - c->zero[1];
         force(&c->cal, d0, d1, &fx, &fy);
         /* slow re-zero while released and the residual force is small */
         if (!grip && c->armed && sqrtf(fx * fx + fy * fy) < JOY_TRACK_LIMIT_N) {

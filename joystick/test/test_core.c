@@ -628,6 +628,131 @@ static void numbers_are_parsed_strictly(void)
     CHECK(joy_parse_num("1000.5", &v) && v == 1000.5f);
 }
 
+/* ---- realistic input: conversions every 12.5 ms that settle over 4 samples, noise at the limit of the
+ * build guide (sd 100 counts), and a hand: slow force changes along and across the push, and tremor ---- */
+typedef struct {
+    sim_t s;
+    uint32_t rng, seed;
+    double fx, fy, tx, ty, rate;      /* hand force now, its target, N/ms */
+    double slow[2], ph;               /* relative slow changes (sd 1), tremor phase */
+    double hand;                      /* 1 = the usual unsteadiness (2 % along, 1 % across, 0.3 % tremor), 0 = none */
+    double acc[2], conv[2][4];
+    int ms, settle, lost;             /* lost: 0 none, 1 cell A, 2 cell B */
+    double lost_raw, zs[2];           /* what a lost cell reads; zero shift of each cell, counts */
+    int corrupt_every; int32_t corrupt; long n;
+    joy_out_t o;
+    int faults, max_out;              /* over the last real_run() */
+} real_t;
+
+static double rnd(real_t *r)  /* normal, sd 1 */
+{
+    double x = -6;
+    for (int i = 0; i < 12; i++) {
+        r->rng ^= r->rng << 13; r->rng ^= r->rng >> 17; r->rng ^= r->rng << 5;
+        x += r->rng / 4294967296.0;
+    }
+    return x;
+}
+
+static void real_init(real_t *r, uint32_t seed)
+{
+    memset(r, 0, sizeof *r);
+    sim_init(&r->s, true);
+    r->rng = seed * 2654435761u + 1u; r->hand = 1; r->settle = 4; r->rate = 1;
+}
+
+static void real_run(real_t *r, int ms)
+{
+    r->faults = 0; r->max_out = 0;
+    for (int k = 0; k < ms; k++) {
+        r->ms++;
+        double dx = r->tx - r->fx, dy = r->ty - r->fy, d = hypot(dx, dy);
+        if (d > r->rate) { dx *= r->rate / d; dy *= r->rate / d; }
+        r->fx += dx; r->fy += dy;
+        for (int i = 0; i < 2; i++) r->slow[i] += -r->slow[i] / 150 + rnd(r) * sqrt(2.0 / 150);
+        r->ph += 2 * M_PI * 9 / 1000;
+        double al = r->hand * 0.02 * r->slow[0], ac = r->hand * (0.01 * r->slow[1] + 0.003 * sin(r->ph));
+        double fx = r->fx * (1 + al) - r->fy * ac, fy = r->fy * (1 + al) + r->fx * ac;
+        for (int ch = 0; ch < 2; ch++)
+            r->acc[ch] += r->lost == ch + 1 ? r->lost_raw
+                        : Z0[ch] + r->zs[ch] + K_COUNTS_PER_N * (fx * cos(ANG[ch] * M_PI / 180) + fy * sin(ANG[ch] * M_PI / 180));
+        if (r->ms % 25 == 12 || r->ms % 25 == 0) {
+            int n = r->ms % 25 ? 12 : 13;
+            for (int ch = 0; ch < 2; ch++) {
+                double sum = 0;
+                memmove(&r->conv[ch][1], &r->conv[ch][0], 3 * sizeof(double));
+                r->conv[ch][0] = r->acc[ch] / n; r->acc[ch] = 0;
+                for (int i = 0; i < r->settle; i++) sum += r->conv[ch][i];
+                int32_t raw = (int32_t)lround(sum / r->settle + 100 * rnd(r));
+                if (ch == 0 && r->corrupt_every && r->n % r->corrupt_every == 0) raw = r->corrupt;
+                joy_core_sample(&r->s.c, ch, raw, (uint32_t)r->ms);
+            }
+            r->n++;
+        }
+        if (r->ms % 10 == 0) {
+            joy_core_step(&r->s.c, (uint32_t)r->ms, r->s.grip, false, &r->o);
+            if (r->o.fault != JOY_FAULT_NONE) r->faults++;
+            int m = (int)lround(1000 * fmax(fabs(r->o.throttle), fabs(r->o.steering)));
+            if (m > r->max_out) r->max_out = m;
+        }
+    }
+}
+
+/* the hand goes to a force of f towards deg, in rise ms */
+static void real_push(real_t *r, double f, double deg, double rise)
+{
+    r->tx = f * cos(deg * M_PI / 180); r->ty = f * sin(deg * M_PI / 180);
+    r->rate = hypot(r->tx - r->fx, r->ty - r->fy) / rise;
+}
+
+static void real_arm(real_t *r)
+{
+    real_run(r, 1500);
+    CHECK(r->o.flags & JOY_F_ARMED);
+    r->s.grip = true;
+}
+
+/* fast pushes, quick releases and full-force jabs to the end stops, in every direction */
+static void normal_use_does_not_fault(void)
+{
+    static const struct { double f, rise, hold, fall; } use[] = {
+        { 4, 300, 600, 300 }, { 15, 50, 500, 50 }, { 15, 20, 300, 5 }, { 23, 10, 30, 10 }, { 23, 10, 10, 10 }, { 8, 1, 1000, 1 },
+    };
+    int bad = 0;
+    for (int settle = 1; settle <= 4; settle += 3)
+        for (int u = 0; u < 6; u++)
+            for (int deg = 0; deg < 360; deg += 5) {
+                real_t r; real_init(&r, (uint32_t)(deg * 10 + u + 1)); r.settle = settle;
+                real_arm(&r);
+                for (int k = 0; k < 2; k++) {
+                    real_push(&r, use[u].f, deg, use[u].rise); real_run(&r, (int)(use[u].rise + use[u].hold));
+                    bad += r.faults > 0;
+                    if (use[u].hold >= 300) CHECK(r.o.mag > 0.8 * use[u].f);
+                    real_push(&r, 0, 0, use[u].fall); real_run(&r, (int)use[u].fall + 300);
+                    bad += r.faults > 0;
+                    CHECK(r.o.throttle == 0 && r.o.steering == 0);
+                }
+            }
+    CHECK(bad == 0);
+}
+
+static void isolated_corrupt_samples_never_drive(void)
+{
+    static const int32_t val[] = { 6000000, -6000000, 1000000, -1000000, 0x155555 };
+    for (int v = 0; v < 5; v++)
+        for (int every = 2; every <= 100; every += every < 12 ? 1 : 11) {
+            real_t r; real_init(&r, 5); real_arm(&r);
+            r.corrupt_every = every; r.corrupt = val[v];
+            if (every == 2) {                                 /* not isolated: a fault within 100 ms */
+                real_run(&r, 100); CHECK(r.o.fault == JOY_FAULT_NOISE_A); continue;
+            }
+            real_run(&r, 10000);
+            CHECK(r.max_out == 0);
+            if (every <= 23) CHECK(r.o.fault == JOY_FAULT_NOISE_A);   /* frequent ones are a fault */
+            if (every >= 34) CHECK(r.faults == 0);
+        }
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
@@ -675,6 +800,8 @@ int main(void)
     RUN(failed_fit_leaves_nothing_to_save);
     RUN(calibration_window_must_be_full_and_steady);
     RUN(numbers_are_parsed_strictly);
+    RUN(normal_use_does_not_fault);
+    RUN(isolated_corrupt_samples_never_drive);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }
