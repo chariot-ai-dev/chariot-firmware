@@ -1,0 +1,18 @@
+name: firmware
+on: [push, workflow_dispatch]
+jobs:
+  joystick-host-tests:
+    # The pure logic of the stick (frame codec, zero, faults, shaping, modes) with ASan and UBSan.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C joystick/test test
+  hygiene:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # `if`, not `! grep`: bash -e does not stop at a failing `!` line unless it is the last one.
+      - name: no binaries, keys, home paths or private links
+        run: |
+          if git ls-files | grep -E '\.(onnx|pt|pth|bin|elf|map|key|pem|png|pdf)$'; then exit 1; fi
+          if git grep -nE '/home/[a-z]|claude\.ai/(artifact|code)' -- . ':!.github'; then exit 1; fi

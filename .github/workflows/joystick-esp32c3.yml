@@ -1,0 +1,27 @@
+name: joystick-esp32c3
+# The real target build. Compiles and links only: nothing is flashed and nothing runs on a chip.
+on:
+  push:
+    paths: ['joystick/**', '.github/workflows/joystick-esp32c3.yml']
+  workflow_dispatch:
+env:
+  # espressif/idf:v5.4.1, by the digest of its multi-arch index; IDF_COMMIT is the v5.4.1 commit inside it.
+  IDF_IMAGE: espressif/idf@sha256:6b4adab7b282e9261a154d7130fb4945a3c28bd35c2e914357c2f522643cb92a
+  IDF_COMMIT: 4c2820d377d1375e787bcef612f0c32c1427d183
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: build (sources mounted read-only, output outside the tree)
+        run: |
+          docker run --rm -e IDF_COMMIT -v "$PWD/joystick:/src:ro" -w /src "$IDF_IMAGE" bash -c '
+            set -eo pipefail
+            test "$(git -C "$IDF_PATH" rev-parse HEAD)" = "$IDF_COMMIT"
+            riscv32-esp-elf-gcc --version | head -n 1
+            idf.py -B /tmp/build -D SDKCONFIG=/tmp/sdkconfig build 2>&1 | tee /tmp/build.log
+            if grep -i "warning:" /tmp/build.log; then echo "the build has warnings"; exit 1; fi
+            idf.py -B /tmp/build -D SDKCONFIG=/tmp/sdkconfig size'
+      - name: the tree is unchanged
+        run: test -z "$(git status --porcelain --ignored)"
