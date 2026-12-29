@@ -21,7 +21,7 @@
 - The firmware sources (`logic/`, `main/`) are as imported except for the fixes in items 3 to 10 below. Their comments still say `docs/JOYSTICK-FRAME.md` and
   `docs/DESIGN.md`: those files are in chariot-device (`joystick/JOYSTICK-FRAME.md`, `docs/DESIGN.md`).
 
-### Evidence (pascal, 2026-12-29)
+### Evidence (2026-12-29)
 
 **Nothing was run on an ESP32, on the R5F or with load cells. Nothing was flashed.** The proofs below are host tests,
 a cross-compile, and reading.
@@ -31,7 +31,7 @@ a cross-compile, and reading.
 - **Target build**: ESP-IDF v5.4.1 (`4c2820d377d1375e787bcef612f0c32c1427d183`), esp32c3, riscv32-esp-elf-gcc 14.2.0
   (crosstool-NG esp-14.2.0_20241119), out of tree: succeeds with 0 warnings. `wc_joystick.bin` is 231,968 bytes (0x38a20;
   78 % of the 1 MiB app partition free), the bootloader 20,768 bytes; DRAM 59,746 of 321,296 bytes (18.6 %).
-- **CI build command**: run on pascal in the `espressif/idf` image pinned by digest, with the sources mounted read-only:
+- **CI build command**: run in the `espressif/idf` image pinned by digest, with the sources mounted read-only:
   same compiler, same size, 0 warnings. The workflows have not run on GitHub yet.
 
 ### The intermittent host test: a test defect, not a codec defect
@@ -90,7 +90,7 @@ A behaviour change in this firmware needs its own review. Items 1 and 2 are open
    - Untested: the task interleaving itself, the time under the lock in `frame_task`, and the `R5F_STATUS` age. They
      are in `main/`, compiled and read only; the race has never been seen on a chip.
 
-Evidence for items 3 and 4 (pascal, 2026-12-29): 27 frame checks and 3037 core checks pass in 100 runs at each of `-O0`,
+Evidence for items 3 and 4 (2026-12-29): 27 frame checks and 3037 core checks pass in 100 runs at each of `-O0`,
 `-O1`, `-O2`, `-O3` and `-Os` (gcc, ASan and UBSan). The target build succeeds with 0 warnings; `wc_joystick.bin` is
 232,640 bytes (0x38cc0). `logic/joy_frame.{c,h}` are unchanged.
 
@@ -121,7 +121,7 @@ An independent review of the stick found more, all from the import; items 5 to 1
    the zero window.
 10. **Fixed in `c4055c8`: MODE_REJECTED appeared after 24.8 days of uptime** without a refusal.
 
-Evidence for items 5 to 10 (pascal, 2026-12-29): the new tests fail before each fix. 27 frame checks and 17,214 core checks
+Evidence for items 5 to 10 (2026-12-29): the new tests fail before each fix. 27 frame checks and 17,214 core checks
 pass in 50 runs at each of `-O0`, `-O1`, `-O2`, `-O3` and `-Os` (gcc, ASan and UBSan). The target build succeeds with 0
 warnings; `wc_joystick.bin` is 237,856 bytes.
 
