@@ -1000,6 +1000,57 @@ static void noise_does_not_revive_a_dead_cell(void)
                 }
 }
 
+static void both_cells_lost_faults(void)
+{
+    static const double zs[][2] = { { 2, -2 }, { -2, 2 }, { 1, -1 }, { 1.5, 1.5 }, { -0.8, 0 } };
+    for (int z = 0; z < 5; z++)
+        for (int idle = 0; idle < 3; idle++) {                /* pushing, gripped at rest, not gripped */
+            real_t r; real_init(&r, (uint32_t)(z + 1)); real_zero_shift(&r, zs[z][0] , zs[z][1]);
+            for (int ch = 0; ch < 2; ch++) { r.zs[ch] -= Z0[ch]; r.s.c.cal.zero0[ch] -= (float)Z0[ch]; }
+            real_arm(&r);
+            if (idle < 2) real_push(&r, idle ? 0 : 8, 30, 200);
+            if (idle == 2) r.s.grip = false;
+            real_run(&r, 1000);
+            CHECK(r.o.flags & JOY_F_ARMED);
+            r.lost = 3; r.lost_raw = 0; r.tx = r.ty = 0; r.rate = 1e9;   /* and the hand lets go */
+            real_run(&r, 300);
+            CHECK(r.o.fault == JOY_FAULT_NOISE_A);
+            real_run(&r, 500); CHECK(r.max_out == 0);
+            r.lost = 0; r.tx = 8; real_run(&r, 1500);         /* contact is back, still gripped */
+            CHECK(r.max_out == 0 || idle == 2);
+            if (idle == 2) continue;
+            r.tx = 0; real_run(&r, 1500); CHECK(!(r.o.flags & JOY_F_ARMED));
+            r.s.grip = false; real_run(&r, 1500); CHECK(r.o.flags & JOY_F_ARMED);
+        }
+}
+
+static void dead_inputs_do_not_arm(void)
+{
+    for (int lost = 1; lost <= 3; lost++) {
+        real_t r; real_init(&r, 1); real_zero_shift(&r, 0.9, -0.9);
+        r.lost = lost; r.s.grip = false; real_run(&r, 3000);
+        CHECK(!(r.o.flags & JOY_F_ARMED));
+        CHECK(r.o.fault == JOY_FAULT_ZERO_RANGE);
+        r.lost = 0; real_run(&r, 1500);
+        CHECK(r.o.fault == JOY_FAULT_NONE);
+    }
+}
+
+static void returning_contact_does_not_hold_the_dead_level(void)
+{
+    for (int cell = 0; cell < 2; cell++)
+        for (int gap = 150; gap <= 900; gap += 50)
+            for (int lvl = 0; lvl < 2; lvl++) {
+                real_t r; real_init(&r, (uint32_t)gap); real_arm(&r);
+                real_push(&r, 8, 20, 200); real_run(&r, 1000);
+                r.lost = 1 << cell; r.lost_raw = lvl ? -3e5 : 0; real_run(&r, gap);
+                r.lost = 0;
+                int wrong = 0;
+                for (int t = 0; t < 500; t += 10) { real_run(&r, 10); wrong += r.max_out && output_error(&r) > 0.1; }
+                CHECK(wrong <= 5);                            /* the settling of the converter */
+            }
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
@@ -1058,6 +1109,9 @@ int main(void)
     RUN(easing_off_quickly_does_not_fault);
     RUN(calibration_of_the_old_layout_is_refused);
     RUN(noise_does_not_revive_a_dead_cell);
+    RUN(both_cells_lost_faults);
+    RUN(dead_inputs_do_not_arm);
+    RUN(returning_contact_does_not_hold_the_dead_level);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }

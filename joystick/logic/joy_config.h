@@ -43,6 +43,7 @@
 #define JOY_DEAD_COUNTS      1000.0f  /* mean of a dead input, from 0: 0.01 N. To be measured with the cell unplugged */
 #define JOY_DEAD_MEAN        8        /* samples in that mean */
 #define JOY_DEAD_RUN         12       /* samples in a row (150 ms): a hand that pushes past this level does not stay */
+#define JOY_DEAD_FORCE_N     JOY_TRACK_LIMIT_N  /* both inputs dead would show at least this force: tell it from rest */
 #define JOY_HIST             (2 * JOY_LOSS_QUIET + JOY_LOSS_SPAN)
 
 #define JOY_CELL_FS_N        19.6f    /* 2 kg cell */

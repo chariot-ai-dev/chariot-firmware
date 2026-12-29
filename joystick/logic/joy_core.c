@@ -108,7 +108,7 @@ static void track_cells(joy_core_t *c)
         if (c->away_run[ch] >= JOY_ALIVE_RUN) c->stopped[ch] = false;
         hist_mean(c, ch, S, Q, &r0);
         bool stepping = alone(c, ch, old, now, &step) && r0 < JOY_LOSS_BEFORE * step;
-        if (stepping && !c->stepping[ch] && !c->hold) {
+        if (stepping && !c->stepping[ch] && !c->hold && !c->stopped[ch] && !dead) {
             c->hold = JOY_LOSS_HOLD;
             memcpy(c->held, c->hist[S], sizeof c->held);
         }
@@ -120,6 +120,15 @@ static void track_cells(joy_core_t *c)
             c->away_run[ch] = 0;
         }
     }
+}
+
+/* both inputs dead, and not simply a stick at rest with its zeros near raw 0 */
+static bool both_dead(const joy_core_t *c)
+{
+    float fx, fy;
+    if (!c->zero_valid || c->dead_run[0] < JOY_DEAD_RUN || c->dead_run[1] < JOY_DEAD_RUN) return false;
+    force(&c->cal, -c->zero[0], -c->zero[1], &fx, &fy);
+    return sqrtf(fx * fx + fy * fy) >= JOY_DEAD_FORCE_N;
 }
 
 /* does the force rest on a cell that looks dead? latches the fault when it has looked so for JOY_LOSS_MS */
@@ -203,6 +212,9 @@ static int try_zero(joy_core_t *c)
         }
         if ((float)(hi - lo) * cell_scale(&c->cal, ch) > JOY_ZERO_STABLE_N) return 1;  /* not still */
         z[ch] = (float)(sum / JOY_ZERO_WINDOW);
+        /* raw 0, but the calibrated zero is elsewhere: a dead input, not a stick at rest */
+        if (fabsf(z[ch]) <= JOY_DEAD_COUNTS && fabsf(c->cal.zero0[ch]) * cell_scale(&c->cal, ch) >= JOY_DEAD_FORCE_N)
+            return -1;
         if (fabsf(z[ch] - c->cal.zero0[ch]) * cell_scale(&c->cal, ch) > JOY_ZERO_RANGE_FRAC * JOY_CELL_FS_N)
             return -1;
     }
@@ -250,6 +262,7 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
     bool zeroing = false;
     /* faults found by the sampler */
     if (c->pending_fault) { set_fault(c, c->pending_fault); c->pending_fault = 0; }
+    if (both_dead(c)) set_fault(c, JOY_FAULT_NOISE_A);        /* also at rest: contact that comes back needs a new grip */
     /* staleness */
     uint32_t newest_age = UINT32_MAX;
     bool stale = false;
