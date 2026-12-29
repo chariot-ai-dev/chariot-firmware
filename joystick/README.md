@@ -3,8 +3,8 @@
 Reads the two load cells through two HX711 (80 SPS, shared SCK), turns them into a force vector
 with a calibrated 2 x 2 matrix, applies zero tracking, plausibility checks, deadband / shaping
 and the FORWARD / BACK / PIVOT mode button, and sends a JOY_STATE frame every 10 ms on UART1
-to the AI-64's R5F (`../../docs/JOYSTICK-FRAME.md`, v1). The USB port offers a text console.
-Hardware: `../../docs/DESIGN.md` section 10, wiring sheets 11a-11d and 12.
+to the AI-64's R5F ([JOYSTICK-FRAME.md](https://github.com/chariot-ai-dev/chariot-device/blob/main/joystick/JOYSTICK-FRAME.md), v1, in chariot-device). The USB port offers a text console.
+Hardware: [DESIGN.md](https://github.com/chariot-ai-dev/chariot-device/blob/main/docs/DESIGN.md) section 10, wiring sheets 11a-11d and 12.
 
 ## Layout
 
@@ -17,7 +17,7 @@ Hardware: `../../docs/DESIGN.md` section 10, wiring sheets 11a-11d and 12.
 ## Build and flash
 
 ```sh
-. ~/esp/esp-idf-v5.4.1/export.sh          # ESP-IDF 5.4.1, target esp32c3
+. $IDF_PATH/export.sh                     # ESP-IDF v5.4.1 (4c2820d3), target esp32c3
 idf.py build
 idf.py -p /dev/ttyACM0 flash monitor     # USB of the ESP32-C3 (data-only cable is fine for flashing)
 make -C test test                        # host tests, no hardware
