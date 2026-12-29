@@ -65,36 +65,59 @@ static int32_t median3(int32_t a, int32_t b, int32_t c)
     return c < lo ? lo : c > hi ? hi : c;
 }
 
-/* distance to "no signal": an unloaded cell reads its zero, one without excitation the converter's, 0 */
-static float level(const joy_core_t *c, int ch, int32_t v)
+/* mean (counts) and range (N) of n values of a channel, from the i-th newest on */
+static float hist_mean(const joy_core_t *c, int ch, int i, int n, float *range)
 {
-    return fminf(fabsf((float)v - c->zero[ch]), fabsf((float)v));
+    int32_t lo = c->hist[i][ch], hi = lo;
+    float sum = 0;
+    for (int k = i; k < i + n; k++) {
+        int32_t v = c->hist[k][ch]; sum += (float)v;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+    }
+    if (range) *range = (float)(hi - lo) * cell_scale(&c->cal, ch);
+    return sum / (float)n;
 }
 
-/* after every pair of samples: follow the flat runs */
-static void track_flat(joy_core_t *c)
+/* one cell alone went from level `from` to `to` (counts, both cells) */
+static bool alone(const joy_core_t *c, int ch, const float from[JOY_NCH], const float to[JOY_NCH], float *step)
 {
-    memmove(c->hist[1], c->hist[0], sizeof c->hist[0] * JOY_LOSS_SPAN);
+    *step = fabsf(to[ch] - from[ch]) * cell_scale(&c->cal, ch);
+    return *step >= JOY_LOSS_STEP_N &&
+           fabsf(to[1 - ch] - from[1 - ch]) * cell_scale(&c->cal, 1 - ch) < JOY_LOSS_OTHER * *step;
+}
+
+/* after every pair of samples */
+static void track_cells(joy_core_t *c)
+{
+    memmove(c->hist[1], c->hist[0], sizeof c->hist[0] * (JOY_HIST - 1));
     for (int ch = 0; ch < JOY_NCH; ch++) c->hist[0][ch] = c->val[ch];
-    if (c->hist_n <= JOY_LOSS_SPAN) c->hist_n++;
+    if (c->hold) c->hold--;
+    if (c->hist_n < JOY_HIST && ++c->hist_n < JOY_HIST) return;
+    const int S = JOY_LOSS_SPAN, Q = JOY_LOSS_QUIET;
+    float now[JOY_NCH], old[JOY_NCH], after[JOY_NCH], before[JOY_NCH], step, r0, r1;
     for (int ch = 0; ch < JOY_NCH; ch++) {
-        int oth = 1 - ch;
-        int32_t v = c->val[ch], w = c->val[oth];
-        int32_t lo = v < c->flat_lo[ch] ? v : c->flat_lo[ch], hi = v > c->flat_hi[ch] ? v : c->flat_hi[ch];
-        if (c->hist_n > 1 && (float)(hi - lo) * cell_scale(&c->cal, ch) <= JOY_FLAT_N) {
-            c->flat_lo[ch] = lo; c->flat_hi[ch] = hi;
-            if (w < c->other_lo[ch]) c->other_lo[ch] = w;
-            if (w > c->other_hi[ch]) c->other_hi[ch] = w;
-            continue;
+        now[ch] = (float)c->hist[0][ch]; old[ch] = (float)c->hist[S][ch];
+        after[ch] = hist_mean(c, ch, 0, Q, NULL); before[ch] = hist_mean(c, ch, Q + S, Q, NULL);
+    }
+    for (int ch = 0; ch < JOY_NCH; ch++) {
+        bool dead = fabsf(hist_mean(c, ch, 0, JOY_DEAD_MEAN, NULL)) <= JOY_DEAD_COUNTS;
+        c->dead_run[ch] = dead ? c->dead_run[ch] + 1 : 0;
+        bool away = fabsf(hist_mean(c, ch, 0, 4, NULL) - c->stop_level[ch]) * cell_scale(&c->cal, ch) > JOY_STILL_N;
+        c->away_run[ch] = away ? c->away_run[ch] + 1 : 0;
+        if (c->away_run[ch] >= JOY_ALIVE_RUN) c->stopped[ch] = false;
+        hist_mean(c, ch, S, Q, &r0);
+        bool stepping = alone(c, ch, old, now, &step) && r0 < JOY_LOSS_BEFORE * step;
+        if (stepping && !c->stepping[ch] && !c->hold) {
+            c->hold = JOY_LOSS_HOLD;
+            memcpy(c->held, c->hist[S], sizeof c->held);
         }
-        c->flat_lo[ch] = c->flat_hi[ch] = v;                  /* it moved: a new run */
-        c->other_lo[ch] = c->other_hi[ch] = w;
-        c->dropped[ch] = c->suspect[ch] = false;
-        if (c->hist_n > JOY_LOSS_SPAN) {
-            const int32_t *old = c->hist[JOY_LOSS_SPAN];
-            float d = fabsf((float)(v - old[ch])) * cell_scale(&c->cal, ch);
-            float e = fabsf((float)(w - old[oth])) * cell_scale(&c->cal, oth);
-            c->dropped[ch] = d >= JOY_LOSS_DROP_N && e < JOY_LOSS_OTHER * d && level(c, ch, v) < level(c, ch, old[ch]);
+        c->stepping[ch] = stepping;
+        hist_mean(c, ch, Q + S, Q, &r0); hist_mean(c, ch, 0, Q, &r1);
+        if (alone(c, ch, before, after, &step) && r0 < JOY_LOSS_BEFORE * step && r1 <= JOY_STILL_N && !c->stopped[ch]) {
+            c->stopped[ch] = true;
+            c->stop_level[ch] = after[ch];
+            c->away_run[ch] = 0;
         }
     }
 }
@@ -104,11 +127,13 @@ static bool lost_cell(joy_core_t *c, uint32_t now_ms)
 {
     bool any = false;
     for (int ch = 0; ch < JOY_NCH; ch++) {
-        float other = (float)(c->other_hi[ch] - c->other_lo[ch]) * cell_scale(&c->cal, 1 - ch);
-        if (!c->dropped[ch] && other < JOY_LOSS_N) { c->suspect[ch] = false; continue; }
-        any = true;
+        bool dead = c->dead_run[ch] >= JOY_DEAD_RUN;
+        if (!c->stopped[ch] && !dead) { c->suspect[ch] = false; continue; }
         if (!c->suspect[ch]) { c->suspect[ch] = true; c->suspect_since[ch] = now_ms; }
-        else if (now_ms - c->suspect_since[ch] >= JOY_LOSS_MS) set_fault(c, (uint8_t)(JOY_FAULT_NOISE_A + ch));
+        if (!dead && c->away_run[ch]) continue;               /* moves: usable, but still watched */
+        any = true;
+        if (now_ms - c->suspect_since[ch] < JOY_LOSS_MS) continue;
+        set_fault(c, (uint8_t)(JOY_FAULT_NOISE_A + ch));
     }
     return any;
 }
@@ -138,7 +163,7 @@ void joy_core_sample(joy_core_t *c, int ch, int32_t raw, uint32_t t_ms)
     c->last_raw[ch] = raw;
     c->last_t[ch] = t_ms;
     c->have[ch] = true;
-    if (ch == JOY_NCH - 1) track_flat(c);
+    if (ch == JOY_NCH - 1) track_cells(c);
     c->win[ch][c->win_i[ch]] = raw;
     c->win_i[ch] = (c->win_i[ch] + 1) % JOY_ZERO_WINDOW;
     if (c->win_n[ch] < JOY_ZERO_WINDOW) c->win_n[ch]++;
@@ -296,8 +321,11 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
                          (c->rejected ? JOY_F_MODE_REJECTED : 0) |
                          (mag > JOY_OVERLOAD_N ? JOY_F_OVERLOAD : 0));
     o->age_ms = newest_age > 255 ? 255 : (uint8_t)newest_age;
-    if (grip && c->armed && c->fault == JOY_FAULT_NONE && !stale && !lost)
+    if (grip && c->armed && c->fault == JOY_FAULT_NONE && !stale && (!lost || c->hold)) {
+        if (c->hold && mag >= JOY_DEADBAND_N)                 /* letting go is never held */
+            force(&c->cal, (float)c->held[0] - c->zero[0], (float)c->held[1] - c->zero[1], &fx, &fy);
         joy_shape(fx, fy, c->mode, &o->throttle, &o->steering);
+    }
     c->last_step = now_ms;
 }
 

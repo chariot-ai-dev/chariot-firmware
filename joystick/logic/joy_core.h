@@ -41,12 +41,14 @@ typedef struct {
     int jump_dir[JOY_NCH], jump_age[JOY_NCH];   /* last jump: sign, samples ago */
     int spikes[JOY_NCH];    /* leaky count */
     int same[JOY_NCH];
-    /* loss of a cell: the run of flat samples of each channel */
-    int32_t hist[JOY_LOSS_SPAN + 1][JOY_NCH]; int hist_n;     /* val, newest first */
-    int32_t flat_lo[JOY_NCH], flat_hi[JOY_NCH];
-    int32_t other_lo[JOY_NCH], other_hi[JOY_NCH];             /* the other channel since the run began */
-    bool dropped[JOY_NCH];                                    /* the run began with a drop of this channel alone */
-    bool suspect[JOY_NCH]; uint32_t suspect_since[JOY_NCH];   /* set and used by step(), cleared by a new run */
+    /* loss of a cell */
+    int32_t hist[JOY_HIST][JOY_NCH]; int hist_n;              /* val, newest first */
+    int dead_run[JOY_NCH];                                    /* samples at the level of a dead input */
+    bool stepping[JOY_NCH];                                   /* an abrupt step of this cell alone may be under way */
+    bool stopped[JOY_NCH]; float stop_level[JOY_NCH];         /* it was one: watch the level it ended at */
+    int away_run[JOY_NCH];                                    /* samples in a row away from that level; 0 = at it */
+    int hold; int32_t held[JOY_NCH];                          /* samples left; the values from before the step */
+    bool suspect[JOY_NCH]; uint32_t suspect_since[JOY_NCH];   /* step(): the force rests on a cell that looks dead */
     uint8_t pending_fault;  /* set by sample(), consumed by step() */
     /* state */
     bool armed, zero_valid;

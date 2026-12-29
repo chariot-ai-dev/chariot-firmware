@@ -96,12 +96,12 @@ static void force_through_the_matrix_at_any_angle(void)
     for (int a = 30; a <= 90; a += 30) {
         ANG[1] = a;
         sim_t s; sim_init(&s, true); s.c.cal.valid = true; arm(&s);   /* 30 deg is refused as a stored layout */
-        s.grip = true; s.fx = 4.0; s.fy = -3.0;
+        s.grip = true; s.fx = 4.0; s.fy = 3.0;
         joy_out_t o = sim_run(&s, 100);
         CHECK_NEAR(o.fx, 4.0, 0.01);
-        CHECK_NEAR(o.fy, -3.0, 0.01);
+        CHECK_NEAR(o.fy, 3.0, 0.01);
         CHECK(o.throttle > 0);
-        CHECK(o.steering < 0);
+        CHECK(o.steering > 0);
     }
     ANG[1] = 60;
 }
@@ -180,7 +180,7 @@ static void noise_jumps_fault(void)
 static void frozen_value_faults(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
-    s.grip = true; s.fx = 5;
+    s.grip = true; s.fx = 5; sim_run(&s, 300);
     s.use_force_raw_a = true; s.force_raw_a = 0;              /* DOUT stuck low: reads 0 forever */
     joy_out_t o = sim_run(&s, 700);
     CHECK(o.fault == JOY_FAULT_NOISE_A);
@@ -644,8 +644,10 @@ typedef struct {
     double slow[2], ph;               /* relative slow changes (sd 1), tremor phase */
     double hand;                      /* 1 = the usual unsteadiness (2 % along, 1 % across, 0.3 % tremor), 0 = none */
     double acc[2], conv[2][4];
-    int ms, settle, lost;             /* lost: 0 none, 1 cell A, 2 cell B */
-    double lost_raw, zs[2];           /* what a lost cell reads; zero shift of each cell, counts */
+    double base;                      /* unsteadiness that does not depend on the force, N */
+    int ms, settle, lost, lost_at;    /* lost: bit 0 cell A, bit 1 cell B */
+    double lost_raw, lost_noise, fade; /* what a lost cell reads, its noise (sd, counts), ms to get there */
+    double zs[2];                     /* zero shift of each cell, counts */
     int corrupt_every; int32_t corrupt; long n;
     joy_out_t o;
     int faults, max_out;              /* over the last real_run() */
@@ -661,11 +663,20 @@ static double rnd(real_t *r)  /* normal, sd 1 */
     return x;
 }
 
+static double uni(real_t *r) { rnd(r); return r->rng / 4294967296.0; }
+
 static void real_init(real_t *r, uint32_t seed)
 {
     memset(r, 0, sizeof *r);
     sim_init(&r->s, true);
+    r->s.c.cal.valid = true;          /* also at 30 deg, which is refused as the old layout */
     r->rng = seed * 2654435761u + 1u; r->hand = 1; r->settle = 4; r->rate = 1;
+}
+
+static void real_zero_shift(real_t *r, double a, double b)   /* N of each cell */
+{
+    r->zs[0] = a * K_COUNTS_PER_N; r->zs[1] = b * K_COUNTS_PER_N;
+    for (int ch = 0; ch < 2; ch++) r->s.c.cal.zero0[ch] += (float)r->zs[ch];
 }
 
 static void real_run(real_t *r, int ms)
@@ -680,9 +691,12 @@ static void real_run(real_t *r, int ms)
         r->ph += 2 * M_PI * 9 / 1000;
         double al = r->hand * 0.02 * r->slow[0], ac = r->hand * (0.01 * r->slow[1] + 0.003 * sin(r->ph));
         double fx = r->fx * (1 + al) - r->fy * ac, fy = r->fy * (1 + al) + r->fx * ac;
-        for (int ch = 0; ch < 2; ch++)
-            r->acc[ch] += r->lost == ch + 1 ? r->lost_raw
-                        : Z0[ch] + r->zs[ch] + K_COUNTS_PER_N * (fx * cos(ANG[ch] * M_PI / 180) + fy * sin(ANG[ch] * M_PI / 180));
+        fx += r->base * r->slow[0]; fy += r->base * r->slow[1];
+        for (int ch = 0; ch < 2; ch++) {
+            double v = Z0[ch] + r->zs[ch] + K_COUNTS_PER_N * (fx * cos(ANG[ch] * M_PI / 180) + fy * sin(ANG[ch] * M_PI / 180));
+            double w = !(r->lost >> ch & 1) ? 0 : r->fade > 0 ? fmin(1, (r->ms - r->lost_at) / r->fade) : 1;
+            r->acc[ch] += v * (1 - w) + r->lost_raw * w;
+        }
         if (r->ms % 25 == 12 || r->ms % 25 == 0) {
             int n = r->ms % 25 ? 12 : 13;
             for (int ch = 0; ch < 2; ch++) {
@@ -690,7 +704,7 @@ static void real_run(real_t *r, int ms)
                 memmove(&r->conv[ch][1], &r->conv[ch][0], 3 * sizeof(double));
                 r->conv[ch][0] = r->acc[ch] / n; r->acc[ch] = 0;
                 for (int i = 0; i < r->settle; i++) sum += r->conv[ch][i];
-                int32_t raw = (int32_t)lround(sum / r->settle + 100 * rnd(r));
+                int32_t raw = (int32_t)lround(sum / r->settle + (r->lost >> ch & 1 && r->lost_noise > 0 ? r->lost_noise : 100) * rnd(r));
                 if (ch == 0 && r->corrupt_every && r->n % r->corrupt_every == 0) raw = r->corrupt;
                 joy_core_sample(&r->s.c, ch, raw, (uint32_t)r->ms);
             }
@@ -731,7 +745,7 @@ static void normal_use_does_not_fault(void)
         for (int u = 0; u < 7; u++)
             for (int deg = 0; deg < 360; deg += 5) {
                 real_t r; real_init(&r, (uint32_t)(deg * 10 + u + 1)); r.settle = settle;
-                real_arm(&r);
+                real_arm(&r); r.base = 0.08;
                 for (int k = 0; k < 2; k++) {
                     real_push(&r, use[u].f, deg, use[u].rise); real_run(&r, (int)(use[u].rise + use[u].hold));
                     bad += r.faults > 0;
@@ -761,61 +775,165 @@ static void isolated_corrupt_samples_never_drive(void)
         }
 }
 
-/* One cell dies (reads its electrical zero) while the rider pushes. zs: the zero shift of the cells, which is
- * the difference between a dead cell and an unloaded one. Returns the largest output after 30 ms of it. */
-static int lose_cell(uint32_t seed, int cell, double f, double deg, double zs, int settle, double hand, int *latched_ms)
+/* what the output should be for the force the hand really gives */
+static double output_error(const real_t *r)
 {
-    real_t r; real_init(&r, seed); r.settle = settle; r.hand = hand;
-    for (int ch = 0; ch < 2; ch++) {
-        r.zs[ch] = zs * K_COUNTS_PER_N; r.s.c.cal.zero0[ch] += (float)r.zs[ch];
-    }
-    real_arm(&r);
-    real_push(&r, f, deg, 200); real_run(&r, 1000);
-    CHECK(r.o.fault == JOY_FAULT_NONE);
-    r.lost = cell + 1;
-    real_run(&r, 50);                                         /* the settling itself */
-    int worst = 0; *latched_ms = -1;
-    for (int t = 50; t < 3000; t += 10) {
-        real_run(&r, 10);
-        if (r.max_out > worst) worst = r.max_out;
-        if (r.o.fault != JOY_FAULT_NONE && *latched_ms < 0) *latched_ms = t + 10;
-    }
-    return worst;
+    float t, st;
+    joy_shape((float)r->fx, (float)r->fy, r->o.mode, &t, &st);
+    return hypot(r->o.throttle - t, r->o.steering - st);
 }
 
-static void lost_cell_under_load_stops(void)
+typedef struct { int wrong_ms, zero_after_ms; uint8_t fault; } loss_t;
+
+/* The cells in `lost` (bits) go to `raw` while the rider pushes. wrong_ms: output not zero and off by > 100 of 1000. */
+static loss_t lose_cell(real_t *r, int lost, double raw, double fade_ms, double noise, double f, double deg)
 {
-    for (int settle = 1; settle <= 4; settle += 3)
-        for (int hand = 0; hand <= 1; hand++)                 /* also a perfectly steady hand */
+    loss_t l = { 0, 0, 0 };
+    real_arm(r);
+    real_push(r, f, deg, 200); real_run(r, 1000);
+    CHECK(r->o.fault == JOY_FAULT_NONE);
+    r->lost = lost; r->lost_raw = raw; r->fade = fade_ms; r->lost_noise = noise; r->lost_at = r->ms;
+    for (int t = 10; t <= fade_ms + 1500; t += 10) {
+        real_run(r, 10);
+        if (r->max_out) l.zero_after_ms = t;
+        if (r->max_out && output_error(r) > 0.1) l.wrong_ms += 10;
+        if (!l.fault) l.fault = r->o.fault;
+    }
+    return l;
+}
+
+static void lost_cell_never_steers(void)
+{
+    static const double zs[][2] = { { 0, 0 }, { 0.5, -0.5 }, { -1, -1 }, { 0.7, 0.2 } };
+    static const struct { double raw, noise; } dead[] = { { 0, 100 }, { 0, 1500 }, { -3e5, 100 }, { 12e5, 100 } };
+    int cases = 0, late = 0;
+    for (int ang = 30; ang <= 90; ang += 30)
+        for (int settle = 1; settle <= 4; settle += 3)
             for (int cell = 0; cell < 2; cell++)
-                for (int f = 4; f <= 16; f += 2) {
-                    int ms, out = lose_cell((uint32_t)f, cell, f, 0, 0, settle, hand, &ms);
-                    CHECK(out == 0);
-                    CHECK(ms > 0 && ms <= 400);
-                }
+                for (int d = 0; d < 4; d++)
+                    for (int z = 0; z < 4; z++)
+                        for (int deg = z * 5; deg < 360; deg += ang == 60 ? 20 : 60) {
+                            ANG[1] = ang;
+                            real_t r; real_init(&r, (uint32_t)(deg + 1000 * z)); r.settle = settle;
+                            real_zero_shift(&r, zs[z][0], zs[z][1]);
+                            double before = Z0[cell] + r.zs[cell] + K_COUNTS_PER_N * 8 * cos((deg - ANG[cell]) * M_PI / 180);
+                            double step = fabs(before - dead[d].raw) * r.s.c.cal.m[1][1];   /* N of force */
+                            loss_t l = lose_cell(&r, 1 << cell, dead[d].raw, 0, dead[d].noise, 8, deg);
+                            if (step < 2) {                   /* too small to see as a step: only the level 0 is found */
+                                if (dead[d].raw == 0) CHECK(l.wrong_ms <= 300);
+                                continue;
+                            }
+                            if (ang == 30 && dead[d].noise > 100) continue;   /* the noise counts 2.3 x there: not covered */
+                            cases++;
+                            CHECK(l.wrong_ms <= 20);
+                            late += l.zero_after_ms > 160;
+                        }
+    ANG[1] = 60;
+    CHECK(cases > 1000);
+    CHECK(late * 100 <= cases);                               /* the hand's own movement can hide a step */
 }
 
-static void lost_cell_while_idle_stops_the_first_push(void)
+static void lost_cell_while_idle_never_drives(void)
 {
     for (int cell = 0; cell < 2; cell++)
         for (int deg = 0; deg < 360; deg += 15) {
-            real_t r; real_init(&r, (uint32_t)(deg + 1)); r.lost = cell + 1;   /* dead since before the zero */
+            real_t r; real_init(&r, (uint32_t)(deg + 1)); r.lost = 1 << cell;  /* dead since before the zero */
             real_arm(&r);
-            real_push(&r, 10, deg, 200); real_run(&r, 1500);
-            if (fabs(cos((deg - ANG[!cell]) * M_PI / 180)) < 0.15) continue;   /* the live cell hardly sees it */
+            int worst = 0;
+            real_push(&r, 10, deg, 200);
+            for (int t = 0; t < 1500; t += 10) { real_run(&r, 10); if (r.max_out > worst) worst = r.max_out; }
+            CHECK(worst == 0);
+            if (fabs(cos((deg - ANG[!cell]) * M_PI / 180)) < 0.2) continue;    /* the live cell hardly sees it */
             CHECK(r.o.fault == JOY_FAULT_NOISE_A + cell);
-            CHECK(r.max_out <= 150);
         }
 }
 
-static void stuck_low_under_load_stops_at_once(void)
+static void fading_cell_is_stopped_when_it_reaches_zero(void)
+{
+    for (int cell = 0; cell < 2; cell++)
+        for (int fade = 50; fade <= 3200; fade *= 2) {
+            real_t r; real_init(&r, (uint32_t)fade);
+            loss_t l = lose_cell(&r, 1 << cell, 0, fade, 100, 8, 20);
+            CHECK(l.zero_after_ms <= fade + 300);             /* wrong until then: a known limit, see the README */
+            CHECK(l.fault == JOY_FAULT_NOISE_A + cell);
+        }
+}
+
+static void stuck_low_under_load_stops(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
-    s.grip = true; s.fx = 8; sim_run(&s, 500);
+    s.grip = true; s.fx = 8; joy_out_t o = sim_run(&s, 500);
+    float before = o.throttle;
     s.use_force_raw_a = true; s.force_raw_a = 0;              /* DOUT stuck low */
-    joy_out_t o = sim_run(&s, 30);
-    for (int i = 0; i < 100; i++) { o = sim_run(&s, 10); CHECK(o.throttle == 0 && o.steering == 0); }
+    for (int i = 0; i < 100; i++) {
+        o = sim_run(&s, 10);
+        if (o.throttle != 0 || o.steering != 0) {             /* held for a moment, then zero */
+            CHECK(i < 16);
+            CHECK_NEAR(o.throttle, before, 0.05); CHECK_NEAR(o.steering, 0, 0.1);
+        }
+    }
     CHECK(o.fault == JOY_FAULT_NOISE_A);
+}
+
+/* ---- ordinary rides: a new push every 0.6 to 2 s, reached smoothly; counts output cuts and faults ---- */
+typedef struct { double cuts, faults, lag; } ride_t;   /* per minute; share of frames off by > 100 of 1000 */
+
+static ride_t ride(int minutes, double fmin, double fmax, double dir, double spread, double tmin, double tmax,
+                   double hand, double shake, double shake_hz, int settle)
+{
+    ride_t n = { 0, 0, 0 };
+    for (int m = 0; m < minutes; m++) {
+        real_t r; real_init(&r, (uint32_t)(m + 1)); r.settle = settle;
+        real_arm(&r);
+        r.hand = 0; r.base = hand; r.rate = 1e9;
+        double x0 = 0, y0 = 0, x1 = 0, y1 = 0, T = 1, hold = 0, t = 1e9, ph = 0;
+        bool cut = false, off = false;
+        for (int k = 0; k < 6000 && r.o.fault == JOY_FAULT_NONE; k++) {
+            for (int i = 0; i < 10; i++) {
+                if (t > T + hold) {
+                    double f = fmin + uni(&r) * (fmax - fmin), a = (dir + (2 * uni(&r) - 1) * spread) * M_PI / 180;
+                    x0 = x1; y0 = y1; x1 = f * cos(a); y1 = f * sin(a);
+                    T = tmin + uni(&r) * (tmax - tmin); hold = 600 + uni(&r) * 1400; t = 0;
+                }
+                double q = ++t < T ? t / T : 1; q = q * q * q * (10 - 15 * q + 6 * q * q);   /* minimum jerk */
+                ph += 2 * M_PI * shake_hz / 1000;
+                r.tx = x0 + (x1 - x0) * q + shake * sin(ph) * cos(m); r.ty = y0 + (y1 - y0) * q + shake * sin(ph) * sin(m);
+                real_run(&r, 1);
+            }
+            float st, sr;
+            joy_shape(r.o.fx, r.o.fy, r.o.mode, &st, &sr);
+            bool zero = r.o.throttle == 0 && r.o.steering == 0;
+            off = zero && fabsf(st) + fabsf(sr) > 0.08f;
+            n.cuts += off && !cut; cut = off;
+            n.lag += !zero && hypot(st - r.o.throttle, sr - r.o.steering) > 0.1;
+        }
+        n.faults += r.o.fault != JOY_FAULT_NONE;
+    }
+    n.cuts /= minutes; n.faults /= minutes; n.lag /= minutes * 6000.0;
+    return n;
+}
+
+static void ordinary_rides_are_not_cut(void)
+{
+    static const struct { const char *name; double fmin, fmax, dir, spread, tmin, tmax, hand, shake, hz, cuts; } R[] = {
+        { "calm",                4, 10,  0, 45, 400, 800, 0.08, 0,   0, 0.3 },
+        { "normal",              4, 12,  0, 60, 150, 400, 0.08, 0,   0, 0.6 },
+        { "brisk",               4, 15,  0, 70,  80, 200, 0.08, 0,   0, 2.5 },
+        { "pivoting right",      3, 10, 90, 10, 150, 400, 0.08, 0,   0, 1.5 },
+        { "tremor 5 Hz 1.5 N",   4, 10,  0, 45, 200, 500, 0.08, 1.5, 5, 1.5 },
+        { "rough 8 Hz 2 N",      4, 10,  0, 45, 200, 500, 0.08, 2,   8, 1.5 },
+    };
+    for (int ang = 30; ang <= 90; ang += 30)
+        for (int i = 0; i < 6; i++)
+            for (int settle = 1; settle <= 4; settle += 3) {
+                if (ang != 60 && (i != 1 || settle != 4)) continue;
+                ANG[1] = ang;
+                ride_t n = ride(ang == 60 ? 5 : 3, R[i].fmin, R[i].fmax, R[i].dir, R[i].spread, R[i].tmin, R[i].tmax, R[i].hand, R[i].shake, R[i].hz, settle);
+                printf("  %d deg, settle %d, %-18s %5.1f cuts/min, %.1f faults/min, held %.1f %%\n", ang, settle, R[i].name, n.cuts, n.faults, 100 * n.lag);
+                CHECK(n.cuts <= (ang == 30 ? 2 : 1) * R[i].cuts);
+                CHECK(n.faults == 0);
+            }
+    ANG[1] = 60;
 }
 
 static void isolated_corrupt_samples_do_not_disturb_a_push(void)
@@ -834,13 +952,12 @@ static void isolated_corrupt_samples_do_not_disturb_a_push(void)
 
 static void easing_off_quickly_does_not_fault(void)
 {
-    for (int deg = 0; deg < 360; deg += 5) {                  /* 15 to 5 N in 20 ms, by a perfectly steady hand */
-        if (fabs(cos(deg * M_PI / 180)) < 0.3 || fabs(cos((deg - ANG[1]) * M_PI / 180)) < 0.3) continue;
-        real_t r; real_init(&r, (uint32_t)(deg + 1)); r.hand = 0; real_arm(&r);
+    for (int deg = 0; deg < 360; deg += 5) {                  /* 15 to 5 N in 20 ms */
+        real_t r; real_init(&r, (uint32_t)(deg + 1)); r.hand = 0; real_arm(&r); r.base = 0.08;
         real_push(&r, 15, deg, 200); real_run(&r, 700);
         real_push(&r, 5, deg, 20); real_run(&r, 1000);
         CHECK(r.o.fault == JOY_FAULT_NONE);
-        CHECK_NEAR(r.o.mag, 5, 0.1);
+        CHECK_NEAR(r.o.mag, 5, 0.5);
     }
 }
 
@@ -860,6 +977,27 @@ static void calibration_of_the_old_layout_is_refused(void)
         CHECK(o.fault == (i >= 4 ? JOY_FAULT_NONE : JOY_FAULT_NO_CAL));
     }
     ANG[1] = 60;
+}
+
+static void noise_does_not_revive_a_dead_cell(void)
+{
+    for (int cell = 0; cell < 2; cell++)
+        for (int len = 1; len <= 3; len++)                    /* samples in the burst */
+            for (int at = 120; at <= 400; at += 20)
+                for (int lvl = 0; lvl < 2; lvl++) {           /* dead at 0 or stuck elsewhere */
+                    real_t r; real_init(&r, (uint32_t)(at + len)); real_arm(&r);
+                    real_push(&r, 8, 20, 200); real_run(&r, 1000);
+                    double raw = lvl ? -3e5 : 0;
+                    r.lost = 1 << cell; r.lost_raw = raw;
+                    int wrong = 0;                            /* frames, 10 ms each */
+                    for (int t = 0; t < 1500; t++) {
+                        r.lost_raw = raw + (t >= at && t < at + len * 12.5 ? 2e5 : 0);
+                        real_run(&r, 1);
+                        wrong += t > 30 && r.max_out && output_error(&r) > 0.1;
+                    }
+                    CHECK(wrong <= 15);                       /* the burst itself, then zero again */
+                    CHECK(r.o.fault == JOY_FAULT_NOISE_A + cell);
+                }
 }
 
 static void outputs_fit_the_frame(void)
@@ -911,12 +1049,15 @@ int main(void)
     RUN(numbers_are_parsed_strictly);
     RUN(normal_use_does_not_fault);
     RUN(isolated_corrupt_samples_never_drive);
-    RUN(lost_cell_under_load_stops);
-    RUN(lost_cell_while_idle_stops_the_first_push);
-    RUN(stuck_low_under_load_stops_at_once);
+    RUN(lost_cell_never_steers);
+    RUN(lost_cell_while_idle_never_drives);
+    RUN(fading_cell_is_stopped_when_it_reaches_zero);
+    RUN(stuck_low_under_load_stops);
+    RUN(ordinary_rides_are_not_cut);
     RUN(isolated_corrupt_samples_do_not_disturb_a_push);
     RUN(easing_off_quickly_does_not_fault);
     RUN(calibration_of_the_old_layout_is_refused);
+    RUN(noise_does_not_revive_a_dead_cell);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }

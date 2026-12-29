@@ -25,16 +25,25 @@
 #define JOY_NOISE_LIMIT      75       /* NOISE fault: the third spike in a row, or 3 within 15 samples */
 #define JOY_FROZEN_COUNT     40       /* identical raw values in a row (0.5 s) -> NOISE fault: a live bridge always shows noise */
 
-/* Loss of one cell (excitation or wire lost, DOUT stuck): its reading goes flat at some level while the other
- * one still sees the hand. A hand is never this steady on one axis while it moves the other. */
-#define JOY_FLAT_N           0.04f    /* flat = peak-to-peak within this: 5 x that of the noisiest acceptable cell
-                                       * (sd 100 counts at about 1.2e-5 N/count, 6.6 sd = 0.008 N) */
-#define JOY_LOSS_DROP_N      JOY_DEADBAND_N  /* a drop of one cell alone that counts: less cannot drive the chair by itself */
-#define JOY_LOSS_N           3.0f     /* change of the other cell against a flat one: 2 x deadband, < 10 % output; lower
-                                       * limits stop pushes that happen to run straight across one cell */
-#define JOY_LOSS_OTHER       0.25f    /* the other cell moved less than this part of it */
+/* Loss of a cell. Two cells measure two forces, so a wrong one cannot be computed; only two patterns show it:
+ * - an abrupt step of one cell alone, after which it does not move. A loss is over in one settling time, a
+ *   correction by hand takes longer, and a hand keeps moving. The output holds the force from before the step
+ *   while that is being decided, then it is zero, then a fault.
+ * - a cell that stays at raw 0, where the converter reads without a cell. */
+#define JOY_STILL_N          0.05f    /* does not move: 6 x the noise of the noisiest acceptable cell (sd 100 counts at
+                                       * about 1.2e-5 N/count), 3 sd at 1500 counts of pickup on a dead input */
+#define JOY_LOSS_STEP_N      JOY_DEADBAND_N  /* smaller steps cannot drive the chair by themselves */
+#define JOY_LOSS_OTHER       0.15f    /* alone: the other cell moved less than this part of it */
+#define JOY_LOSS_BEFORE      0.10f    /* abrupt: before the step the cell moved less than this part of it */
 #define JOY_LOSS_SPAN        5        /* samples for a step to settle: 4 conversions, + 1 for the median */
-#define JOY_LOSS_MS          200u     /* the output is zero at once; flat for this long -> fault */
+#define JOY_LOSS_QUIET       3        /* samples looked at before and after the step */
+#define JOY_LOSS_HOLD        8        /* samples: 100 ms, as long as the receiver uses a last frame (JOY_FRESH_MS) */
+#define JOY_LOSS_MS          1000u    /* suspect for this long -> NOISE fault; the output is zero long before that */
+#define JOY_ALIVE_RUN        12       /* samples in a row (150 ms) away from the level: it follows the hand again; noise comes back */
+#define JOY_DEAD_COUNTS      1000.0f  /* mean of a dead input, from 0: 0.01 N. To be measured with the cell unplugged */
+#define JOY_DEAD_MEAN        8        /* samples in that mean */
+#define JOY_DEAD_RUN         12       /* samples in a row (150 ms): a hand that pushes past this level does not stay */
+#define JOY_HIST             (2 * JOY_LOSS_QUIET + JOY_LOSS_SPAN)
 
 #define JOY_CELL_FS_N        19.6f    /* 2 kg cell */
 #define JOY_OVERLOAD_N       23.5f    /* 1.2 x FS: OVERLOAD flag */
