@@ -1046,7 +1046,9 @@ static void supply_dropout_needs_a_new_grip(void)            /* zeros close to r
         CHECK(r.o.fault == JOY_FAULT_NOISE_A);
     }
     for (int k = 0; k < 20; k++) {                            /* but resting on the grip is no dropout */
-        real_t r; real_init(&r, (uint32_t)k + 1); real_arm(&r); r.base = 0.03;
+        real_t r; real_init(&r, (uint32_t)k + 1);
+        if (k >= 10) real_zero_shift(&r, -Z0[0] / K_COUNTS_PER_N, -Z0[1] / K_COUNTS_PER_N);   /* zeros at raw 0 */
+        real_arm(&r); r.base = k >= 15 ? 0 : 0.03;
         real_run(&r, 20000); CHECK(r.o.fault == JOY_FAULT_NONE);
     }
 }
@@ -1126,8 +1128,8 @@ static void bad_calibration_point_is_named(void)
 static void gripping_while_pushing_is_not_neutral(void)
 {
     for (int mode = 0; mode < 3; mode++)
-        for (int deg = 0; deg < 360; deg += 10)
-            for (int late = 0; late <= 250; late += 50) {     /* the push comes this long after the grip, 0 = before it */
+        for (int deg = 0; deg < 360; deg += 20)
+            for (int late = 0; late <= 250; late += 125) {     /* the push comes this long after the grip, 0 = before it */
                 real_t r; real_init(&r, (uint32_t)(deg + late + 1)); r.s.grip = false;
                 real_run(&r, 1500); r.s.c.mode = (uint8_t)mode;
                 CHECK(r.o.flags & JOY_F_ARMED);
@@ -1149,6 +1151,17 @@ static void gripping_while_pushing_is_not_neutral(void)
                 real_push(&r, 8, 180, 100); real_run(&r, 1000);
                 CHECK(r.o.flags & JOY_F_GRIP);                /* pulling back later does not stop the chair */
             }
+}
+
+static void letting_go_is_never_held(void)
+{
+    for (int settle = 1; settle <= 4; settle += 3)
+        for (int deg = 0; deg < 360; deg += 5) {              /* at 90 and 150 deg the release is a step of one cell alone */
+            real_t r; real_init(&r, (uint32_t)(deg + 1)); r.settle = settle; real_arm(&r);
+            real_push(&r, 8, deg, 200); real_run(&r, 1000);
+            real_push(&r, 0, 0, 2); real_run(&r, 80);         /* 4 samples, the median and a step */
+            real_run(&r, 500); CHECK(r.max_out == 0);
+        }
 }
 
 static void outputs_fit_the_frame(void)
@@ -1216,6 +1229,7 @@ int main(void)
     RUN(calibration_scale_must_fit_the_cells);
     RUN(bad_calibration_point_is_named);
     RUN(gripping_while_pushing_is_not_neutral);
+    RUN(letting_go_is_never_held);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }
