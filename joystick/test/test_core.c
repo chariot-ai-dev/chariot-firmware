@@ -1036,6 +1036,21 @@ static void both_cells_lost_faults(void)
         }
 }
 
+static void supply_dropout_needs_a_new_grip(void)            /* zeros close to raw 0, as calibrated: 0.12 and -0.08 N */
+{
+    for (int gap = 300; gap <= 1500; gap += 100) {
+        real_t r; real_init(&r, (uint32_t)gap); real_arm(&r);
+        real_push(&r, 8, 0, 200); real_run(&r, 1000); CHECK(r.max_out > 0);
+        r.lost = 3; r.lost_raw = 0; real_run(&r, gap); r.lost = 0;
+        real_run(&r, 1500); CHECK(r.max_out == 0);
+        CHECK(r.o.fault == JOY_FAULT_NOISE_A);
+    }
+    for (int k = 0; k < 20; k++) {                            /* but resting on the grip is no dropout */
+        real_t r; real_init(&r, (uint32_t)k + 1); real_arm(&r); r.base = 0.03;
+        real_run(&r, 20000); CHECK(r.o.fault == JOY_FAULT_NONE);
+    }
+}
+
 static void dead_inputs_do_not_arm(void)
 {
     for (int lost = 1; lost <= 3; lost++) {
@@ -1195,6 +1210,7 @@ int main(void)
     RUN(calibration_of_the_old_layout_is_refused);
     RUN(noise_does_not_revive_a_dead_cell);
     RUN(both_cells_lost_faults);
+    RUN(supply_dropout_needs_a_new_grip);
     RUN(dead_inputs_do_not_arm);
     RUN(returning_contact_does_not_hold_the_dead_level);
     RUN(calibration_scale_must_fit_the_cells);

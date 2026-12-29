@@ -226,7 +226,7 @@ static int try_zero(joy_core_t *c)
         if ((float)(hi - lo) * cell_scale(&c->cal, ch) > JOY_ZERO_STABLE_N) return 1;  /* not still */
         z[ch] = (float)(sum / JOY_ZERO_WINDOW);
         /* raw 0, but the calibrated zero is elsewhere: a dead input, not a stick at rest */
-        if (fabsf(z[ch]) <= JOY_DEAD_COUNTS && fabsf(c->cal.zero0[ch]) * cell_scale(&c->cal, ch) >= JOY_DEAD_FORCE_N)
+        if (fabsf(z[ch]) <= JOY_DEAD_COUNTS && fabsf(c->cal.zero0[ch]) * cell_scale(&c->cal, ch) >= JOY_DEAD_ZERO_N)
             return -1;
         if (fabsf(z[ch] - c->cal.zero0[ch]) * cell_scale(&c->cal, ch) > JOY_ZERO_RANGE_FRAC * JOY_CELL_FS_N)
             return -1;

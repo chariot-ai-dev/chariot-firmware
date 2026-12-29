@@ -43,7 +43,9 @@
 #define JOY_DEAD_COUNTS      1000.0f  /* mean of a dead input, from 0: 0.01 N. To be measured with the cell unplugged */
 #define JOY_DEAD_MEAN        8        /* samples in that mean */
 #define JOY_DEAD_RUN         12       /* samples in a row (150 ms): a hand that pushes past this level does not stay */
-#define JOY_DEAD_FORCE_N     JOY_TRACK_LIMIT_N  /* both inputs dead would show at least this force: tell it from rest */
+#define JOY_DEAD_FORCE_N     0.10f    /* both inputs dead show at least this force: tells them from a stick at rest. A
+                                       * captured zero is good to this (JOY_ZERO_STABLE_N). With zeros nearer to raw 0 it is not seen */
+#define JOY_DEAD_ZERO_N      JOY_TRACK_LIMIT_N  /* the calibrated zero is this far from raw 0: an input at raw 0 does not arm */
 #define JOY_HIST             (2 * JOY_LOSS_QUIET + JOY_LOSS_SPAN)
 
 #define JOY_CELL_FS_N        19.6f    /* 2 kg cell */
