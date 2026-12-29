@@ -787,12 +787,14 @@ static void isolated_corrupt_samples_never_drive(void)
         }
 }
 
-/* what the output should be for the force the hand really gives */
+/* more than the hand really asks for, or the other way; less is only a short weakness while a step is judged */
 static double output_error(const real_t *r)
 {
     float t, st;
     joy_shape((float)r->fx, (float)r->fy, r->o.mode, &t, &st);
-    return hypot(r->o.throttle - t, r->o.steering - st);
+    double a = r->o.throttle * t < 0 ? fabs(r->o.throttle) : fabs(r->o.throttle) - fabs(t);
+    double b = r->o.steering * st < 0 ? fabs(r->o.steering) : fabs(r->o.steering) - fabs(st);
+    return fmax(0, fmax(a, b));
 }
 
 typedef struct { int wrong_ms, zero_after_ms; uint8_t fault; } loss_t;
@@ -1167,6 +1169,25 @@ static void letting_go_is_never_held(void)
         }
 }
 
+/* 80 ms after the hand changed the push the old command must not act against the new one */
+static void a_pull_back_is_not_held_up(void)
+{
+    for (int settle = 1; settle <= 4; settle += 3)
+        for (int from = -40; from <= 40; from += 20)
+            for (int to = 90; to <= 270; to += 5)
+                for (int rise = 10; rise <= 40; rise += 15) {
+                    real_t r; real_init(&r, (uint32_t)(from + 100 + to)); r.settle = settle; real_arm(&r); r.base = 0.05;
+                    real_push(&r, 8, from, 200); real_run(&r, 1000); CHECK(r.o.throttle > 0.1f);
+                    real_push(&r, 8, to, rise); real_run(&r, rise + 70);
+                    float t, st; joy_shape((float)r.tx, (float)r.ty, 0, &t, &st);
+                    for (int k = 0; k < 20; k++) {
+                        real_run(&r, 10);
+                        CHECK(r.o.throttle <= t + 0.05f);
+                        CHECK(r.o.steering * st >= 0 || fabsf(r.o.steering) < 0.05f || fabsf(st) < 0.1f);
+                    }
+                }
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
@@ -1233,6 +1254,7 @@ int main(void)
     RUN(bad_calibration_point_is_named);
     RUN(gripping_while_pushing_is_not_neutral);
     RUN(letting_go_is_never_held);
+    RUN(a_pull_back_is_not_held_up);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }

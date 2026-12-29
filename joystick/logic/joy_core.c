@@ -251,6 +251,13 @@ void joy_shape(float fx, float fy, uint8_t mode, float *throttle, float *steerin
     }
 }
 
+/* the smaller of two commands, 0 if they point opposite ways */
+static float lesser(float a, float b)
+{
+    if (a * b <= 0) return 0;
+    return fabsf(a) < fabsf(b) ? a : b;
+}
+
 static bool button_edge(joy_core_t *c, bool level)
 {
     if (level == c->btn_stable) { c->btn_count = 0; return false; }
@@ -357,9 +364,14 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
                          (mag > JOY_OVERLOAD_N ? JOY_F_OVERLOAD : 0));
     o->age_ms = newest_age > 255 ? 255 : (uint8_t)newest_age;
     if (c->hand == JOY_READY && c->fault == JOY_FAULT_NONE && !stale && (!lost || c->hold)) {
-        if (c->hold && mag >= JOY_DEADBAND_N)                 /* letting go is never held */
-            force(&c->cal, (float)c->held[0] - c->zero[0], (float)c->held[1] - c->zero[1], &fx, &fy);
         joy_shape(fx, fy, c->mode, &o->throttle, &o->steering);
+        if (c->hold) {                                        /* is the new force real? less of both, so stopping never waits */
+            float ox, oy, t, s;
+            force(&c->cal, (float)c->held[0] - c->zero[0], (float)c->held[1] - c->zero[1], &ox, &oy);
+            joy_shape(ox, oy, c->mode, &t, &s);
+            o->throttle = lesser(o->throttle, t);
+            o->steering = lesser(o->steering, s);
+        }
     }
     c->last_step = now_ms;
 }
