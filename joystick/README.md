@@ -61,14 +61,17 @@ make -C test test JOY_RECEIVER=<ardupilot> # also stick and receiver together: a
     the step and the new one, and 0 where they point opposite ways, so stopping never waits. Then it is 0, and after
     1 s it is a NOISE fault. The cell counts again once it follows the hand; a burst of noise is not enough;
   * a cell stays at **raw 0** (within 1000 counts) for about 0.2 s while the stick is pushed: output 0, then the fault.
-    Both cells there is a fault at once, also at rest. That raw 0 is the level of a dead input is an assumption;
+    Both cells there is a fault at once, also at rest. That raw 0 is the level of a dead input is an
+    assumption, and a doubtful one: with the 10 M burn-out resistors of the design an open signal wire saturates (a fault), but
+    an open supply wire is calculated to read 0.3 to 1 N, the value of the unloaded cell. This rule does not see that;
   * a cell is **quiet** (moves less than 0.008 N in a quarter to half a second) at any level while the other one moves:
     output 0, then the fault. This relies on the noise of a dead input being below 100 counts.
 * **Not detected**, besides what the limits above say: an input that takes longer than about 60 ms to settle after it was
   lost is no abrupt step and is found only by the other two patterns; a step smaller than 1.5 N; a lost cell while the
   other one shows less than the deadband (output 0, no fault, and it drives again when the contact returns); both cells
   dead when their zeros are within 0.1 N of raw 0, a dropout of both shorter than 0.2 s (the same), or both dead at
-  another level.
+  another level: then the stick shows the offsets of the cells as a force that nobody applies, if they are large enough
+  (from about 0.75 N in opposite directions).
 * A **false fault** is possible with a very steady hand (0.02 N) after an abrupt push that only one cell sees, and
   with strong vibration at 25 to 30 Hz (3 to 5 N: one in 10 to 40 min of driving, at 30 Hz up to 7 a minute if the
   converter settles in one sample). Not tuned further: that needs the recordings listed below.
@@ -140,7 +143,7 @@ calibration the log works too.
 
 1. The **label** of the cells: rated output in mV/V and full scale (`JOY_CELL_MVV`), and the measured **angle** between them.
 2. Stick at rest, 60 s, twice an hour apart, once cold and once warm: noise, drift, offset of each cell from raw 0.
-3. Each cell unplugged in turn at the amplifier (all four wires, then only E+, then one signal wire), and both, 30 s
+3. Each cell unplugged in turn at the amplifier (all four wires, then only E+, only E-, then one signal wire; with the burn-out resistors fitted), and both, 30 s
    each: the **level and noise of a dead input**. If it is not raw 0 +-1000, `JOY_DEAD_COUNTS` and the rule are wrong.
    Note **how long the input takes to settle** after the plug is pulled: slower than about 60 ms escapes the rule for
    steps. Repeat with the motors running (hum) and with the cable moved by hand.
