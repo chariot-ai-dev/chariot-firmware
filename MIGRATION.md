@@ -176,8 +176,10 @@ A second look at items 11 to 17 led to items 18 to 22. The table in item 12 is t
 
 Evidence for items 18 to 22 (2026-12-29): the new tests fail before each fix. 27 frame checks and 218,608 core checks pass in 5
 runs at each of `-O0`, `-O1`, `-O2`, `-O3` and `-Os` (gcc, ASan and UBSan). Stick and receiver together pass with the
-receiver's sources of the day, which have the matching change; with the receiver before it they fail, as they should. The
-target build succeeds with 0 warnings; `wc_joystick.bin` is 251,392 bytes. `logic/joy_frame.{c,h}` are unchanged.
+receiver at `4d22132`, which has the matching change; with the receiver before it they fail, as they should; so does
+`4d22132` since the case of a vehicle armed after the grip is required, and `0049853` passes. The
+target build succeeds with 0 warnings; `wc_joystick.bin` is 251,392 bytes. After that only the name of bit 7 went into
+`logic/joy_frame.h`, as in the receiver's copy; the joint test compares both copies, except for the line `COPY of ...` on top of the receiver's.
 
 Untested: the console, log and NVS code in `main/`, and all thresholds with real cells, a real HX711 and a real hand.
 

@@ -23,6 +23,7 @@ static struct {
     joy_core_t core; joy_out_t o;
     uint8_t seq, wire[64]; size_t n;
     rx_out_t rx; uint32_t hold_ack, seen_seq;
+    uint32_t calm, calm_ms;                 /* ms the real force has been neutral under the closed grip; the last ms with 250 or more of them */
     int mode, left, right;                  /* what the motors are told, 0.1 % */
 } s;
 
@@ -42,6 +43,8 @@ static void one_ms(void)
     s.fx += dx * k1; s.fy += dy * k1;
     for (int i = 0; i < 2; i++) s.slow[i] += -s.slow[i] / 150 + rnd() * sqrt(2.0 / 150);
     double hand = s.grip ? 0.05 : 0, x = s.fx + hand * s.slow[0], y = s.fy + hand * s.slow[1];
+    s.calm = s.grip && hypot(x, y) < JOY_DEADBAND_N ? s.calm + 1 : 0;
+    if (s.calm >= 250) s.calm_ms = s.ms;
     double f[2] = { x, x * cos(60 * RAD) + y * sin(60 * RAD) };
     for (int ch = 0; ch < 2; ch++) s.acc[ch] += s.lost >> ch & 1 ? 0 : ZERO[ch] + COUNTS_PER_N * f[ch];
     if (s.ms % 25 == 12 || s.ms % 25 == 0)
@@ -199,17 +202,86 @@ static void fault_while_driving_needs_a_new_grip(void)
         }
 }
 
-/* the receiver may count its neutral time later than the stick: here the vehicle is armed later */
+/* the receiver may count its neutral time later than the stick: here the vehicle is armed later. Only the force in the
+ * frame tells then that the stick is pulled back */
 static void late_neutral_window(void)
 {
-    int gap = 0;
     for (int deg = 150; deg <= 210; deg += 10) {
         start((uint32_t)deg); s.armed = false;
         s.grip = true; run(1000);
         push(8, deg); run(500); s.armed = true; run(1000);
-        if (s.rx.driving) gap++;
+        CHECK(!s.rx.driving);
+        push(0, 0); run(1000); CHECK(s.rx.driving);           /* let go: now it is neutral */
     }
-    if (gap) printf("  NOTE: known gap: pulled back while the receiver counts its neutral late: active in %d of 7\n", gap);
+}
+
+/* ---- the end of NOT_NEUTRAL against the force that is really there ---- */
+static void restart_stick(int gap)
+{
+    joy_cal_t cal = s.core.cal;
+    s.stick_dead = true; run(gap); s.stick_dead = false;
+    joy_core_init(&s.core); joy_core_set_cal(&s.core, &cal); s.seq = 0;
+}
+
+/* runs; at the end of NOT_NEUTRAL: had the hand really left the stick alone? 80 ms: converter, median, frame */
+enum { STILL_SET, TRUE_END, FALSE_END };
+static int watch(int ms)
+{
+    int end = STILL_SET;
+    while (ms-- > 0) {
+        bool set = s.o.flags & JOY_F_NOT_NEUTRAL;
+        one_ms();
+        if (set && (s.o.flags & JOY_F_GRIP) && !(s.o.flags & JOY_F_NOT_NEUTRAL))
+            end = s.ms - s.calm_ms <= 80 ? TRUE_END : FALSE_END;
+    }
+    return end;
+}
+
+static void not_neutral_ends_after_real_neutral(void)
+{
+    for (int deg = 0; deg < 360; deg += 30) {
+        for (int t = 0; t < 700; t += 20) {                   /* pushed t ms after the grip */
+            start((uint32_t)(deg + t * 7)); s.grip = true;
+            int e = watch(t); push_in(8, deg, 20); int e2 = watch(1500);
+            CHECK(e != FALSE_END && e2 != FALSE_END);
+            if (t < 260) CHECK(e2 == STILL_SET);
+            if (t > 400) CHECK(e == TRUE_END);
+        }
+        for (int k = 0; k < 3; k++) {                         /* the ESP32 restarts with the grip closed */
+            start((uint32_t)(deg + k));
+            s.grip = true; run(k == 0 ? 1000 : 100);
+            if (k < 2) push_in(8, deg, 20);
+            run(100); restart_stick(k == 2 ? 50 : 400);
+            if (k == 2) push_in(8, deg, 20);
+            CHECK(watch(200) == STILL_SET);
+            for (int t = 0; t < 1500; t++) { run(1); CHECK(!s.rx.driving); CHECK(s.o.flags & JOY_F_NOT_NEUTRAL); }
+            push(0, 0); CHECK(watch(3000) == STILL_SET); CHECK(!s.rx.driving);   /* nor by leaving it alone: only a release */
+        }
+        start((uint32_t)deg); push(0.5, deg); run(300); restart_stick(300); run(3000);   /* zero taken under 0.5 N */
+        s.grip = true; CHECK(watch(1500) == TRUE_END);
+    }
+}
+
+/* What the stick cannot know: a dead cell or a wrong zero shows a neutral force that is not there, for as long as it
+ * lasts, so no longer neutral time helps either. The receiver goes active, with output 0 while the push stays. */
+static void not_neutral_ends_wrongly(void)
+{
+    static const char *const name[] = { "cell A dead, 8 N", "cell B dead, 8 N", "both dead for 1 s, 8 N",
+                                        "zero taken under 2 N", "zero tracked under a load, 2 N" };
+    for (int k = 0; k < 5; k++) {
+        int wrong = 0, active = 0;
+        for (int deg = 0; deg < 360; deg += 10) {
+            start((uint32_t)(deg + k * 1000));
+            if (k < 3) { s.lost = k + 1; run(1000); push(8, deg); run(300); }
+            if (k == 3) { push(2, deg); run(300); restart_stick(300); run(3000); }
+            if (k == 4) { for (int f = 2; f <= 20; f++) { push(0.06 * f, deg); run(6000); } push(2, deg); run(300); }
+            s.grip = true;
+            int e = watch(1500);
+            wrong += e == FALSE_END; active += s.rx.driving;
+            CHECK(!moving());
+        }
+        printf("  LIMIT: %-30s NOT_NEUTRAL ends without a neutral force in %2d of 36 directions, active in %2d\n", name[k], wrong, active);
+    }
 }
 
 int main(void)
@@ -220,5 +292,7 @@ int main(void)
     RUN(normal_ride_and_release);
     RUN(fault_while_driving_needs_a_new_grip);
     RUN(late_neutral_window);
+    RUN(not_neutral_ends_after_real_neutral);
+    RUN(not_neutral_ends_wrongly);
     return TT_DONE();
 }

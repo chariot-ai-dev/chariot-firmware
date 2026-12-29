@@ -19,6 +19,8 @@ ifeq ($(JOY_RECEIVER),)
 	@echo "SKIPPED: stick and receiver together (set JOY_RECEIVER to a checkout of the receiver)"
 else
 	@test -f $(RX)/joy_arb.c || { echo "JOY_RECEIVER: no $(RX)/joy_arb.c"; exit 1; }
+	@for f in joy_frame.c joy_frame.h; do \
+	    sed '1{/^\/\* COPY of .*\*\/$$/d;}' $(RX)/$$f | cmp - ../logic/$$f || { echo "FAIL: $$f of stick and receiver differ"; exit 1; }; done
 	@mkdir -p $(BIN)
 	for f in $(RX)/joy_arb.c $(RX)/joy_frame.c pair_rx.c; do \
 	    $(CC) $(CFLAGS_RX) $(RENAME) -c -o $(BIN)/rx_$$(basename $$f .c).o $$f || exit 1; done

@@ -42,6 +42,7 @@ idf.py build
 idf.py -p /dev/ttyACM0 flash monitor     # USB of the ESP32-C3 (data-only cable is fine for flashing)
 make -C test test                        # host tests, no hardware
 make -C test test JOY_RECEIVER=<ardupilot> # also stick and receiver together: a checkout of the ArduPilot fork
+                                         # it also compares both copies of joy_frame.{c,h}
 ```
 
 ## Safety behaviour (what the tests cover)
@@ -80,6 +81,12 @@ make -C test test JOY_RECEIVER=<ardupilot> # also stick and receiver together: a
   the frame are 0 while it is set. The receiver may drive only once it is clear: zero output alone is no proof, pulling
   back in FORWARD gives it too. A receiver that does not know the bit gets no force either, but it may leave HOLD and
   release its parking brake: update the receiver before the stick.
+* **The end of NOT_NEUTRAL is no proof of a neutral hand** when a cell is dead or the zero is wrong. It ends under a steady push of 8 N if
+  one cell is dead and the push is across the other one (2 of 36 directions), if both have been dead at raw 0 since before the grip
+  (every direction: with calibrated zeros within 0.5 N of raw 0 such a stick even arms), and under 2 N if the zero was taken or
+  tracked under a load. The output is 0 as long as nothing changes, but the receiver becomes active and may release the parking brake, and
+  when the contact comes back the chair may drive. Waiting longer does not help. After a restart of the ESP32 with the grip closed
+  the bit stays set until a release.
 * A stick somebody leans on very steadily while it takes its zero (within 0.1 N for 1 s) is accepted with a wrong
   zero, up to 10 % of full scale per cell. On a shaking chair (from about 0.05 N at 10 Hz) it may not re-arm. Averaging
   instead of the peak-to-peak limit would arm there, but in simulation it also accepts a leaning hand in 73 to 100 %
@@ -141,20 +148,23 @@ The thresholds need these recordings. No tool is needed besides the console: sav
 thing, type `log off`. A line is `R,ms,A,B,grip,fault,throttle,steering,dropped`; `dropped` must stay 0. Before
 calibration the log works too.
 
-1. The measured **angle** between the cells (`JOY_CELL_ANGLE_DEG`), and their full scale on the label (taken as 2 kg). The rated
+1. **First of all, before anyone relies on the raw 0 rule:** with the burn-out resistors fitted and the stick at rest, open one supply
+   wire of a cell, then the other, then both (E+, E-, both), 30 s each, for each cell. Calculated: 0.3 to 1 N, steady, instead of raw 0; then the
+   rule for raw 0 does not see a lost supply wire at all, and only the abrupt step and the quiet cell are left.
+2. The measured **angle** between the cells (`JOY_CELL_ANGLE_DEG`), and their full scale on the label (taken as 2 kg). The rated
    output is known: 1.0 mV/V.
-2. Stick at rest, 60 s, twice an hour apart, once cold and once warm: noise, drift, offset of each cell from raw 0.
-3. Each cell unplugged in turn at the amplifier (all four wires, then only E+, only E-, then one signal wire; with the burn-out resistors fitted), and both, 30 s
+3. Stick at rest, 60 s, twice an hour apart, once cold and once warm: noise, drift, offset of each cell from raw 0.
+4. Each cell unplugged in turn at the amplifier (all four wires, then only E+, only E-, then one signal wire; with the burn-out resistors fitted), and both, 30 s
    each: the **level and noise of a dead input**. If it is not raw 0 +-1000, `JOY_DEAD_COUNTS` and the rule are wrong.
    Note **how long the input takes to settle** after the plug is pulled: slower than about 60 ms escapes the rule for
    steps. Repeat with the motors running (hum) and with the cable moved by hand.
-4. The same while someone pushes with about 8 N: what a real loss looks like. Also a loose plug being wiggled.
-5. A weight of 1 kg cut loose, 5 times: how many samples a step takes (`JOY_LOSS_SPAN`, `JOY_NOISE_JUMP_N`).
-6. At least three people, 5 min each, **wheels off the ground**: calm, brisk, turning, pulling back; pushing as steadily as
+5. The same while someone pushes with about 8 N: what a real loss looks like. Also a loose plug being wiggled.
+6. A weight of 1 kg cut loose, 5 times: how many samples a step takes (`JOY_LOSS_SPAN`, `JOY_NOISE_JUMP_N`).
+7. At least three people, 5 min each, **wheels off the ground**: calm, brisk, turning, pulling back; pushing as steadily as
    they can for 10 s in each of 8 directions; abrupt pushes and releases in each direction.
-7. The same with the forearm resting on the armrest, and leaning on the stick without gripping, for 10 s.
-8. The empty chair pushed by hand over a door sill, paving and gravel, with nobody touching the stick, then with a hand on it.
-9. The motors running with the wheels off the ground, hand off: pickup and vibration.
+8. The same with the forearm resting on the armrest, and leaning on the stick without gripping, for 10 s.
+9. The empty chair pushed by hand over a door sill, paving and gravel, with nobody touching the stick, then with a hand on it.
+10. The motors running with the wheels off the ground, hand off: pickup and vibration.
 
 From these: false faults per hour, output cuts per minute, and `JOY_ZERO_STABLE_N`, `JOY_STILL_N` and `JOY_DEAD_COUNTS`.
 
