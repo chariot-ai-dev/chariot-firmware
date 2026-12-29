@@ -68,13 +68,22 @@ static void arm(sim_t *s)
     sim_run(s, 1500);
 }
 
+/* close the grip and leave the stick alone until it counts as neutral */
+static void take(sim_t *s)
+{
+    double x = s->fx, y = s->fy;
+    s->grip = true; s->fx = s->fy = 0;
+    sim_run(s, 350);
+    s->fx = x; s->fy = y;
+}
+
 static void no_calibration_never_drives(void)
 {
     sim_t s; sim_init(&s, false);
     joy_out_t o = sim_run(&s, 2000);
     CHECK(o.fault == JOY_FAULT_NO_CAL);
     CHECK(!(o.flags & JOY_F_ARMED));
-    s.grip = true; s.fx = 10;
+    take(&s); s.fx = 10;
     o = sim_run(&s, 200);
     CHECK(o.throttle == 0 && o.steering == 0);
 }
@@ -96,7 +105,7 @@ static void force_through_the_matrix_at_any_angle(void)
     for (int a = 30; a <= 90; a += 30) {
         ANG[1] = a;
         sim_t s; sim_init(&s, true); s.c.cal.valid = true; arm(&s);   /* 30 deg is refused as a stored layout */
-        s.grip = true; s.fx = 4.0; s.fy = 3.0;
+        take(&s); s.fx = 4.0; s.fy = 3.0;
         joy_out_t o = sim_run(&s, 100);
         CHECK_NEAR(o.fx, 4.0, 0.01);
         CHECK_NEAR(o.fy, 3.0, 0.01);
@@ -140,7 +149,7 @@ static void deadband_and_shaping(void)
 static void saturation_faults_and_latches(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
-    s.grip = true; s.fx = 5;
+    take(&s); s.fx = 5;
     s.use_force_raw_a = true; s.force_raw_a = 8388607;      /* open wire -> rail */
     joy_out_t o = sim_run(&s, 50);
     CHECK(o.fault == JOY_FAULT_SAT_A);
@@ -159,7 +168,7 @@ static void saturation_faults_and_latches(void)
 static void stale_channel_faults(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
-    s.grip = true; s.fx = 6;
+    take(&s); s.fx = 6;
     s.stop_a = true;                                          /* HX711 A stops converting */
     joy_out_t o = sim_run(&s, 30);
     o = sim_run(&s, 20);
@@ -170,7 +179,7 @@ static void stale_channel_faults(void)
 static void noise_jumps_fault(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
-    s.grip = true;
+    take(&s);
     s.noise_a = true;                                         /* signal wire open, not saturated */
     joy_out_t o = sim_run(&s, 60);
     CHECK(o.fault == JOY_FAULT_NOISE_A);
@@ -180,7 +189,7 @@ static void noise_jumps_fault(void)
 static void frozen_value_faults(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
-    s.grip = true; s.fx = 5; sim_run(&s, 300);
+    take(&s); s.fx = 5; sim_run(&s, 300);
     s.use_force_raw_a = true; s.force_raw_a = 0;              /* DOUT stuck low: reads 0 forever */
     joy_out_t o = sim_run(&s, 700);
     CHECK(o.fault == JOY_FAULT_NOISE_A);
@@ -201,7 +210,7 @@ static void slow_drift_is_tracked_while_released(void)
     sim_t s; sim_init(&s, true); arm(&s);
     s.shift = 0.3 * K_COUNTS_PER_N;                           /* 0.3 N of creep */
     sim_run(&s, 60000);
-    s.grip = true;
+    take(&s);
     joy_out_t o = sim_run(&s, 50);
     CHECK_NEAR(o.mag, 0, 0.05);
 }
@@ -215,7 +224,7 @@ static void mode_needs_neutral(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
     joy_out_t o;
-    s.grip = true; s.fx = 8;
+    take(&s); s.fx = 8;
     press(&s, &o);
     CHECK(o.mode == JOY_MODE_FORWARD);                        /* refused under force */
     CHECK(o.flags & JOY_F_MODE_REJECTED);
@@ -299,7 +308,7 @@ static void non_finite_calibration_never_arms(void)
             joy_out_t o = sim_run(&s, 2000);
             CHECK(o.fault == JOY_FAULT_NO_CAL);
             CHECK(!(o.flags & (JOY_F_ARMED | JOY_F_CALIBRATED)));
-            s.grip = true; s.fx = 10; s.fy = 5;
+            take(&s); s.fx = 10; s.fy = 5;
             o = sim_run(&s, 200);
             CHECK(o.fault == JOY_FAULT_NO_CAL);
             CHECK(!(o.flags & JOY_F_ARMED));
@@ -310,7 +319,7 @@ static void non_finite_calibration_never_arms(void)
 static void non_finite_calibration_disarms_and_a_good_one_recovers(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
-    s.grip = true; s.fx = 5;
+    take(&s); s.fx = 5;
     joy_cal_t bad = true_cal(), good = bad;
     bad.m[1][0] = NAN;
     joy_core_set_cal(&s.c, &bad);
@@ -319,7 +328,7 @@ static void non_finite_calibration_disarms_and_a_good_one_recovers(void)
     CHECK(o.throttle == 0 && o.steering == 0);
     joy_core_set_cal(&s.c, &good);
     arm(&s);
-    s.grip = true; s.fx = 5;
+    take(&s); s.fx = 5;
     o = sim_run(&s, 100);
     CHECK(o.fault == JOY_FAULT_NONE);
     CHECK(o.throttle > 0);
@@ -329,7 +338,7 @@ static void non_finite_force_faults(void)
 {
     for (int k = 0; k < 4; k++) {
         sim_t s; sim_init(&s, true); arm(&s);
-        s.grip = true; s.fx = 5; s.fy = 5;
+        take(&s); s.fx = 5; s.fy = 5;
         joy_out_t o = sim_run(&s, 100);
         CHECK(o.throttle > 0 && o.steering > 0);
         float good = s.c.zero[0];
@@ -382,7 +391,7 @@ static void calibration_fit_refuses_a_non_finite_matrix(void)
 static joy_out_t step_with_lead(uint32_t t0, uint32_t lead)
 {
     sim_t s; sim_init(&s, true); s.t0 = t0; arm(&s);
-    s.grip = true; s.fx = 6;
+    take(&s); s.fx = 6;
     joy_out_t o = sim_run(&s, 100);
     CHECK(o.throttle > 0);
     for (int ch = 0; ch < 2; ch++) joy_core_sample(&s.c, ch, cell_raw(ch, 6, 0, 0), t0 + s.t + lead);
@@ -419,7 +428,7 @@ static void old_sample_faults_after_30_ms_across_the_wrap(void)
 {
     for (uint32_t k = 0; k <= 40; k++) {                      /* the clock wraps k ms after the last sample */
         sim_t s; sim_init(&s, true); s.t0 = 0u - 1500u - k; arm(&s);
-        s.grip = true;
+        take(&s);
         joy_out_t o;
         for (uint32_t age = 1; age <= JOY_STALE_MS; age++) {
             joy_core_step(&s.c, s.t0 + s.t + age, true, false, &o);
@@ -441,7 +450,7 @@ static void mode_rejected_ends_after_a_second_at_any_uptime(void)
         sim_t s; sim_init(&s, true); s.t0 = t0s[i]; arm(&s);
         joy_out_t o = sim_run(&s, 100);
         CHECK(!(o.flags & JOY_F_MODE_REJECTED));              /* nothing was refused yet */
-        s.grip = true; s.fx = 8;
+        take(&s); s.fx = 8;
         press(&s, &o);
         CHECK(o.flags & JOY_F_MODE_REJECTED);
         o = sim_run(&s, JOY_MODE_REJECT_MS);
@@ -498,7 +507,7 @@ static void zero_tracking_has_a_total_bound(void)
         sim_t s; sim_init(&s, true); arm(&s);
         double ux = cos(dir * M_PI / 180), uy = sin(dir * M_PI / 180);
         for (int i = 0; i < 200; i++) { s.fx = 0.04 * i * ux; s.fy = 0.04 * i * uy; sim_run(&s, 1000); }  /* to 8 N */
-        s.grip = true; sim_run(&s, 100);
+        take(&s); sim_run(&s, 100);
         s.fx = s.fy = 0;                                      /* the load goes, no hand force */
         joy_out_t o = sim_run(&s, 200);
         CHECK(o.mag <= JOY_TRACK_TOTAL_N + 0.05);
@@ -733,6 +742,7 @@ static void real_arm(real_t *r)
     real_run(r, 1500);
     CHECK(r->o.flags & JOY_F_ARMED);
     r->s.grip = true;
+    real_run(r, 350);                 /* neutral with the grip closed */
 }
 
 /* fast pushes, quick releases and full-force jabs to the end stops, in every direction */
@@ -864,7 +874,7 @@ static void fading_cell_is_stopped_when_it_reaches_zero(void)
 static void stuck_low_under_load_stops(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
-    s.grip = true; s.fx = 8; joy_out_t o = sim_run(&s, 500);
+    take(&s); s.fx = 8; joy_out_t o = sim_run(&s, 500);
     float before = o.throttle;
     s.use_force_raw_a = true; s.force_raw_a = 0;              /* DOUT stuck low */
     for (int i = 0; i < 100; i++) {
@@ -1097,10 +1107,39 @@ static void bad_calibration_point_is_named(void)
     }
 }
 
+/* the receiver counts 300 ms of neutral frames with GRIP set, and takes throttle = steering = 0 for neutral */
+static void gripping_while_pushing_is_not_neutral(void)
+{
+    for (int mode = 0; mode < 3; mode++)
+        for (int deg = 0; deg < 360; deg += 10)
+            for (int late = 0; late <= 250; late += 50) {     /* the push comes this long after the grip, 0 = before it */
+                real_t r; real_init(&r, (uint32_t)(deg + late + 1)); r.s.grip = false;
+                real_run(&r, 1500); r.s.c.mode = (uint8_t)mode;
+                CHECK(r.o.flags & JOY_F_ARMED);
+                if (!late) { real_push(&r, 5, deg, 100); real_run(&r, 200); }
+                r.s.grip = true; real_run(&r, late);
+                real_push(&r, 5, deg, 10);
+                int run = 0, longest = 0;
+                for (int t = 0; t < 3000; t += 10) {
+                    real_run(&r, 10);
+                    run = r.o.flags & JOY_F_GRIP ? run + 1 : 0;
+                    if (run > longest) longest = run;
+                    CHECK(r.max_out == 0);
+                }
+                CHECK(longest * 10 + late <= 330);
+                real_push(&r, 0, 0, 50); real_run(&r, 450);   /* really neutral: now it drives */
+                CHECK(r.o.flags & JOY_F_GRIP);
+                r.s.c.mode = 0; real_push(&r, 8, 45, 100); real_run(&r, 300);
+                CHECK(r.o.flags & JOY_F_GRIP); CHECK(r.max_out > 0);
+                real_push(&r, 8, 180, 100); real_run(&r, 1000);
+                CHECK(r.o.flags & JOY_F_GRIP);                /* pulling back later does not stop the chair */
+            }
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
-    s.grip = true; s.fx = 30; s.fy = 0;                       /* overload */
+    take(&s); s.fx = 30; s.fy = 0;                       /* overload */
     joy_out_t o = sim_run(&s, 100);
     CHECK(o.flags & JOY_F_OVERLOAD);
     CHECK(o.throttle <= 1.0f);
@@ -1160,6 +1199,7 @@ int main(void)
     RUN(returning_contact_does_not_hold_the_dead_level);
     RUN(calibration_scale_must_fit_the_cells);
     RUN(bad_calibration_point_is_named);
+    RUN(gripping_while_pushing_is_not_neutral);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }

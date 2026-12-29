@@ -55,7 +55,8 @@ typedef struct {
     bool armed, zero_valid;
     uint8_t fault;          /* latched first fault since the last re-arm */
     uint8_t mode;
-    uint32_t neutral_since, rejected_at, last_step;
+    enum { JOY_OPEN, JOY_SETTLING, JOY_READY } hand;          /* grip open or force not neutral; neutral; may drive */
+    uint32_t neutral_since, hand_since, rejected_at, last_step;
     bool neutral_known, rejected;
     int btn_count; bool btn_stable, btn_prev;
 } joy_core_t;

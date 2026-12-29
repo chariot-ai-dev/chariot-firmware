@@ -339,15 +339,23 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
 
     if (now_ms - c->rejected_at >= JOY_MODE_REJECT_MS) c->rejected = false;
 
+    /* The receiver starts to drive after 300 ms of zero output with GRIP set, but pulling back in FORWARD is
+     * zero output too. So GRIP is reported only from real neutral on, and withdrawn if a push comes too early. */
+    if (!grip || !c->armed) c->hand = JOY_OPEN;
+    else if (c->hand == JOY_OPEN && neutral) { c->hand = JOY_SETTLING; c->hand_since = now_ms; }
+    else if (c->hand == JOY_SETTLING && !neutral) c->hand = JOY_OPEN;
+    else if (c->hand == JOY_SETTLING && now_ms - c->hand_since >= JOY_GRIP_NEUTRAL_MS) c->hand = JOY_READY;
+    bool grip_out = grip && (c->hand != JOY_OPEN || !c->armed);
+
     /* outputs */
     o->fx = fx; o->fy = fy; o->mag = mag; o->mode = c->mode; o->fault = c->fault;
-    o->flags = (uint8_t)((grip ? JOY_F_GRIP : 0) | (c->armed ? JOY_F_ARMED : 0) |
+    o->flags = (uint8_t)((grip_out ? JOY_F_GRIP : 0) | (c->armed ? JOY_F_ARMED : 0) |
                          (c->fault != JOY_FAULT_NONE ? JOY_F_FAULT : 0) |
                          (c->cal.valid ? JOY_F_CALIBRATED : 0) | (zeroing ? JOY_F_ZEROING : 0) |
                          (c->rejected ? JOY_F_MODE_REJECTED : 0) |
                          (mag > JOY_OVERLOAD_N ? JOY_F_OVERLOAD : 0));
     o->age_ms = newest_age > 255 ? 255 : (uint8_t)newest_age;
-    if (grip && c->armed && c->fault == JOY_FAULT_NONE && !stale && (!lost || c->hold)) {
+    if (c->hand == JOY_READY && c->fault == JOY_FAULT_NONE && !stale && (!lost || c->hold)) {
         if (c->hold && mag >= JOY_DEADBAND_N)                 /* letting go is never held */
             force(&c->cal, (float)c->held[0] - c->zero[0], (float)c->held[1] - c->zero[1], &fx, &fy);
         joy_shape(fx, fy, c->mode, &o->throttle, &o->steering);

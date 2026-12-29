@@ -54,6 +54,7 @@
 #define JOY_EXPO             0.30f    /* 0 = linear */
 #define JOY_BACK_MAX         0.30f    /* reverse speed limit in BACK mode */
 
+#define JOY_GRIP_NEUTRAL_MS  320u     /* neutral after the grip closes: the 300 ms of the receiver and two frames */
 #define JOY_MODE_NEUTRAL_MS  300u     /* stick neutral this long before a mode change */
 #define JOY_MODE_RETURN_MS   10000u   /* BACK / PIVOT return to FORWARD after this neutral time */
 #define JOY_MODE_REJECT_MS   1000u    /* MODE_REJECTED flag hold time */
