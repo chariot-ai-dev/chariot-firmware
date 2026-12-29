@@ -1,0 +1,31 @@
+// k3-j721e-ai64-ethfw-noserdes.dtso (pascal, 2026-11-18)
+// = TI 11.02.02.05 k3-j721e-evm-ethfw.dtbo WITHOUT its serdes_ln_ctrl fragment (that one re-maps the SerDes lanes
+//   for TI's EVM and kills USB3 on the AI-64 and the SK: "cdns-sierra-phy 5020000.serdes: Timeout waiting for PHY status ready").
+// Keeps what k3-j721e-vision-apps.dtbo depends on (the two shared-memory regions) and TI's reservations for mcu2_0.
+/dts-v1/;
+/plugin/;
+
+&main_uart2 { status = "reserved"; };
+
+&reserved_memory {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	main_r5fss0_core0_shared_memory_queue_region: r5f-virtual-eth-queues@ac000000 {
+		compatible = "shared-dma-pool";
+		reg = <0x00 0xac000000 0x00 0x200000>;
+		no-map;
+	};
+	main_r5fss0_core0_shared_memory_bufpool_region: r5f-virtual-eth-buffers@ac200000 {
+		compatible = "shared-dma-pool";
+		reg = <0x00 0xac200000 0x00 0x1e00000>;
+		no-map;
+	};
+};
+
+&main_r5fss0_core0 {
+	memory-region = <&main_r5fss0_core0_dma_memory_region>, <&main_r5fss0_core0_memory_region>,
+			<&main_r5fss0_core0_shared_memory_queue_region>, <&main_r5fss0_core0_shared_memory_bufpool_region>;
+};
+
+&main_timer12 { status = "reserved"; };
+&main_timer13 { status = "reserved"; };
