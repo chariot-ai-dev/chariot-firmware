@@ -16,6 +16,7 @@ typedef struct {
     float zero0[JOY_NCH];   /* factory zero (counts) recorded at calibration */
     bool valid;
 } joy_cal_t;
+bool joy_cal_finite(const joy_cal_t *cal);  /* matrix, its N-per-count scale and factory zero */
 
 typedef struct {
     /* outputs, ready for the frame */
@@ -47,7 +48,7 @@ typedef struct {
 } joy_core_t;
 
 void joy_core_init(joy_core_t *c);
-void joy_core_set_cal(joy_core_t *c, const joy_cal_t *cal);
+void joy_core_set_cal(joy_core_t *c, const joy_cal_t *cal);   /* a non-finite cal counts as none: NO_CAL */
 void joy_core_sample(joy_core_t *c, int ch, int32_t raw, uint32_t t_ms);
 void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button_pressed, joy_out_t *out);
 
@@ -61,7 +62,7 @@ typedef struct {
     float dirs_deg[16]; int ndirs;
 } joy_calfit_t;
 void joy_calfit_init(joy_calfit_t *f);
-void joy_calfit_add(joy_calfit_t *f, float r_a, float r_b, float force_n, float dir_deg);
-int  joy_calfit_solve(const joy_calfit_t *f, float m[2][2]); /* 0 ok, <0 not enough / ill-conditioned */
+int  joy_calfit_add(joy_calfit_t *f, float r_a, float r_b, float force_n, float dir_deg); /* 0 ok, <0 not finite: point refused */
+int  joy_calfit_solve(const joy_calfit_t *f, float m[2][2]); /* 0 ok, <0 not enough / ill-conditioned / not finite */
 
 #endif

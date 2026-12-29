@@ -1,15 +1,23 @@
 #include "joy_core.h"
 #include "joy_frame.h"
+#include <float.h>
 #include <math.h>
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
 #include <string.h>
 
-static float cell_scale(const joy_core_t *c, int ch) /* N per count of one cell */
+static float cell_scale(const joy_cal_t *cal, int ch) /* N per count of one cell */
 {
-    float a = c->cal.m[0][ch], b = c->cal.m[1][ch];
+    float a = cal->m[0][ch], b = cal->m[1][ch];
     return sqrtf(a * a + b * b);
+}
+
+bool joy_cal_finite(const joy_cal_t *cal)
+{
+    for (int ch = 0; ch < JOY_NCH; ch++)     /* a finite scale implies a finite matrix column */
+        if (!isfinite(cell_scale(cal, ch)) || !isfinite(cal->zero0[ch])) return false;
+    return true;
 }
 
 void joy_core_init(joy_core_t *c)
@@ -22,6 +30,7 @@ void joy_core_init(joy_core_t *c)
 void joy_core_set_cal(joy_core_t *c, const joy_cal_t *cal)
 {
     c->cal = *cal;
+    if (!joy_cal_finite(cal)) c->cal.valid = false;   /* NaN passes every plausibility check: treat as absent */
     c->armed = false;
     c->zero_valid = false;
 }
@@ -39,7 +48,7 @@ void joy_core_sample(joy_core_t *c, int ch, int32_t raw, uint32_t t_ms)
     if (raw >= JOY_SAT_LIMIT || raw <= -JOY_SAT_LIMIT) {
         if (!c->pending_fault) c->pending_fault = (uint8_t)(JOY_FAULT_SAT_A + ch);
     } else if (c->have[ch] && c->cal.valid) {
-        float jump = fabsf((float)(raw - c->last_raw[ch])) * cell_scale(c, ch);
+        float jump = fabsf((float)(raw - c->last_raw[ch])) * cell_scale(&c->cal, ch);
         c->jumps[ch] = jump > JOY_NOISE_JUMP_N ? c->jumps[ch] + 1 : 0;
         if (c->jumps[ch] >= JOY_NOISE_COUNT && !c->pending_fault)
             c->pending_fault = (uint8_t)(JOY_FAULT_NOISE_A + ch);
@@ -68,9 +77,9 @@ static int try_zero(joy_core_t *c)
             if (v > hi) hi = v;
             sum += v;
         }
-        if ((float)(hi - lo) * cell_scale(c, ch) > JOY_ZERO_STABLE_N) return 1;  /* not still */
+        if ((float)(hi - lo) * cell_scale(&c->cal, ch) > JOY_ZERO_STABLE_N) return 1;  /* not still */
         z[ch] = (float)(sum / JOY_ZERO_WINDOW);
-        if (fabsf(z[ch] - c->cal.zero0[ch]) * cell_scale(c, ch) > JOY_ZERO_RANGE_FRAC * JOY_CELL_FS_N)
+        if (fabsf(z[ch] - c->cal.zero0[ch]) * cell_scale(&c->cal, ch) > JOY_ZERO_RANGE_FRAC * JOY_CELL_FS_N)
             return -1;
     }
     for (int ch = 0; ch < JOY_NCH; ch++) c->zero[ch] = z[ch];
@@ -144,6 +153,7 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
         }
     }
     float mag = sqrtf(fx * fx + fy * fy);
+    if (!isfinite(mag)) { set_fault(c, JOY_FAULT_NO_CAL); fx = fy = mag = 0; }  /* also if fx or fy is not finite */
 
     /* mode state machine: needs neutral for a while; uses force even with the grip released */
     bool neutral = mag < JOY_DEADBAND_N;
@@ -184,8 +194,9 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
 /* ---- calibration: least squares F = M r ---- */
 void joy_calfit_init(joy_calfit_t *f) { memset(f, 0, sizeof *f); }
 
-void joy_calfit_add(joy_calfit_t *f, float ra, float rb, float force_n, float dir_deg)
+int joy_calfit_add(joy_calfit_t *f, float ra, float rb, float force_n, float dir_deg)
 {
+    if (!isfinite(ra) || !isfinite(rb) || !isfinite(force_n) || !isfinite(dir_deg)) return -1;
     double th = dir_deg * M_PI / 180.0;
     double F[2] = { force_n * cos(th), force_n * sin(th) }, r[2] = { ra, rb };
     for (int i = 0; i < 2; i++)
@@ -194,6 +205,7 @@ void joy_calfit_add(joy_calfit_t *f, float ra, float rb, float force_n, float di
     int seen = 0;
     for (int k = 0; k < f->ndirs; k++) if (fabsf(f->dirs_deg[k] - dir_deg) < 1.0f) seen = 1;
     if (!seen && f->ndirs < 16) f->dirs_deg[f->ndirs++] = dir_deg;
+    return 0;
 }
 
 int joy_calfit_solve(const joy_calfit_t *f, float m[2][2])
@@ -203,8 +215,13 @@ int joy_calfit_solve(const joy_calfit_t *f, float m[2][2])
     double det = a * d - b * c, tr = a + d;
     if (tr <= 0 || det / (tr * tr) < 1e-4) return -2;         /* directions too similar */
     double inv[2][2] = { { d / det, -b / det }, { -c / det, a / det } };
+    float r[2][2];
     for (int i = 0; i < 2; i++)
-        for (int j = 0; j < 2; j++)
-            m[i][j] = (float)(f->sfr[i][0] * inv[0][j] + f->sfr[i][1] * inv[1][j]);
+        for (int j = 0; j < 2; j++) {
+            double v = f->sfr[i][0] * inv[0][j] + f->sfr[i][1] * inv[1][j];
+            if (!(fabs(v) <= FLT_MAX)) return -3;             /* NaN, or not a float */
+            r[i][j] = (float)v;
+        }
+    memcpy(m, r, sizeof r);                                   /* m is written only on success */
     return 0;
 }

@@ -78,12 +78,15 @@ static void cmd(char *line)
             float m[2], pp; window_mean(m, &pp);
             float deg = strtof(argv[2], NULL), grams = strtof(argv[3], NULL);
             float f = grams / 1000.0f * 9.80665f;
-            joy_calfit_add(&s_fit, m[0] - s_zero0[0], m[1] - s_zero0[1], f, deg);
+            if (joy_calfit_add(&s_fit, m[0] - s_zero0[0], m[1] - s_zero0[1], f, deg)) {
+                printf("point refused (not a finite number)\n"); return;
+            }
             printf("point %d: dir %.0f deg, %.2f N, dA=%.0f dB=%.0f, %d directions\n", s_fit.n, deg, f,
                    m[0] - s_zero0[0], m[1] - s_zero0[1], s_fit.ndirs);
         } else if (!strcmp(argv[1], "fit") && s_cal_open) {
             int r = joy_calfit_solve(&s_fit, s_pending.m);
-            if (r) { printf("fit failed (%s)\n", r == -1 ? "need >= 4 directions" : "directions too similar"); return; }
+            if (r) { printf("fit failed (%s)\n", r == -1 ? "need >= 4 directions" :
+                                                 r == -2 ? "directions too similar" : "result not finite"); return; }
             s_pending.zero0[0] = s_zero0[0]; s_pending.zero0[1] = s_zero0[1]; s_pending.valid = true;
             printf("M = [%.4e %.4e; %.4e %.4e] N/count\n", s_pending.m[0][0], s_pending.m[0][1],
                    s_pending.m[1][0], s_pending.m[1][1]);
@@ -91,7 +94,7 @@ static void cmd(char *line)
             if (cal_save(&s_pending) == 0) {
                 xSemaphoreTake(g_lock, portMAX_DELAY); joy_core_set_cal(&g_core, &s_pending); xSemaphoreGive(g_lock);
                 printf("saved; release the grip to re-arm\n");
-            } else printf("NVS write failed\n");
+            } else printf("not saved (NVS write failed or calibration not finite)\n");
         } else if (!strcmp(argv[1], "show")) {
             joy_cal_t c = g_core.cal;
             printf("valid=%d M=[%.4e %.4e; %.4e %.4e] zero0=[%.0f %.0f]\n", c.valid, c.m[0][0], c.m[0][1],

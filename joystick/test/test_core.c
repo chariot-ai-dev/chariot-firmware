@@ -278,6 +278,100 @@ static void calibration_needs_four_directions(void)
     CHECK(joy_calfit_solve(&f, m) == -2);
 }
 
+static const float BAD[] = { NAN, INFINITY, -INFINITY };
+
+static void non_finite_calibration_never_arms(void)
+{
+    for (int field = 0; field < 7; field++)
+        for (int k = 0; k < 3; k++) {
+            joy_cal_t cal = true_cal();
+            if (field < 4) cal.m[field / 2][field % 2] = BAD[k];
+            else if (field < 6) cal.zero0[field - 4] = BAD[k];
+            else cal.m[0][0] = 1e30f;                         /* finite, but its N-per-count scale overflows */
+            sim_t s; sim_init(&s, false); joy_core_set_cal(&s.c, &cal);
+            joy_out_t o = sim_run(&s, 2000);
+            CHECK(o.fault == JOY_FAULT_NO_CAL);
+            CHECK(!(o.flags & (JOY_F_ARMED | JOY_F_CALIBRATED)));
+            s.grip = true; s.fx = 10; s.fy = 5;
+            o = sim_run(&s, 200);
+            CHECK(o.fault == JOY_FAULT_NO_CAL);
+            CHECK(!(o.flags & JOY_F_ARMED));
+            CHECK(o.throttle == 0 && o.steering == 0);
+        }
+}
+
+static void non_finite_calibration_disarms_and_a_good_one_recovers(void)
+{
+    sim_t s; sim_init(&s, true); arm(&s);
+    s.grip = true; s.fx = 5;
+    joy_cal_t bad = true_cal(), good = bad;
+    bad.m[1][0] = NAN;
+    joy_core_set_cal(&s.c, &bad);
+    joy_out_t o = sim_run(&s, 10);
+    CHECK(o.fault == JOY_FAULT_NO_CAL);
+    CHECK(o.throttle == 0 && o.steering == 0);
+    joy_core_set_cal(&s.c, &good);
+    arm(&s);
+    s.grip = true; s.fx = 5;
+    o = sim_run(&s, 100);
+    CHECK(o.fault == JOY_FAULT_NONE);
+    CHECK(o.throttle > 0);
+}
+
+static void non_finite_force_faults(void)
+{
+    for (int k = 0; k < 4; k++) {
+        sim_t s; sim_init(&s, true); arm(&s);
+        s.grip = true; s.fx = 5; s.fy = 5;
+        joy_out_t o = sim_run(&s, 100);
+        CHECK(o.throttle > 0 && o.steering > 0);
+        float good = s.c.zero[0];
+        if (k < 3) s.c.zero[0] = BAD[k];
+        else s.c.cal.m[0][0] = 1e20f;                         /* finite force, |F| overflows */
+        joy_core_step(&s.c, s.t, true, false, &o);
+        CHECK(o.fault == JOY_FAULT_NO_CAL);
+        CHECK((o.flags & JOY_F_FAULT) && !(o.flags & JOY_F_ARMED));
+        CHECK(o.throttle == 0 && o.steering == 0);
+        CHECK(o.fx == 0 && o.fy == 0 && o.mag == 0);
+        s.c.zero[0] = good; s.c.cal = true_cal();             /* latched: no re-arm while gripped */
+        o = sim_run(&s, 2000);
+        CHECK(o.fault == JOY_FAULT_NO_CAL);
+        CHECK(o.throttle == 0 && o.steering == 0);
+    }
+}
+
+static void calibration_refuses_non_finite_points(void)
+{
+    for (int arg = 0; arg < 4; arg++)
+        for (int k = 0; k < 3; k++) {
+            joy_calfit_t f; joy_calfit_init(&f);
+            for (int i = 0; i < 4; i++) {
+                float v[4] = { 1e5f, 8e4f, 9.81f, 90.0f * i };
+                v[arg] = BAD[k];
+                CHECK(joy_calfit_add(&f, v[0], v[1], v[2], v[3]) < 0);
+            }
+            CHECK(f.n == 0 && f.ndirs == 0);
+            float m[2][2];
+            CHECK(joy_calfit_solve(&f, m) == -1);
+        }
+}
+
+static void calibration_fit_refuses_a_non_finite_matrix(void)
+{
+    for (int k = 0; k < 4; k++) {
+        joy_calfit_t f; joy_calfit_init(&f);
+        float force = k < 3 ? 9.81f : 3e38f;                  /* k = 3: finite points, the matrix overflows */
+        for (int i = 0; i < 4; i++) {
+            double th = i * M_PI / 2;
+            CHECK(joy_calfit_add(&f, (float)cos(th), (float)cos(th - M_PI / 6), force, 90.0f * i) == 0);
+        }
+        if (k < 3) f.sfr[0][0] = BAD[k];
+        float m[2][2] = { { 1, 2 }, { 3, 4 } };
+        CHECK(joy_calfit_solve(&f, m) == -3);
+        CHECK(m[0][0] == 1 && m[0][1] == 2 && m[1][0] == 3 && m[1][1] == 4);  /* an earlier fit is not damaged */
+    }
+}
+
 static void outputs_fit_the_frame(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
@@ -306,6 +400,11 @@ int main(void)
     RUN(button_bounce_is_one_press);
     RUN(calibration_fit_recovers_matrix);
     RUN(calibration_needs_four_directions);
+    RUN(non_finite_calibration_never_arms);
+    RUN(non_finite_calibration_disarms_and_a_good_one_recovers);
+    RUN(non_finite_force_faults);
+    RUN(calibration_refuses_non_finite_points);
+    RUN(calibration_fit_refuses_a_non_finite_matrix);
     RUN(outputs_fit_the_frame);
     return TT_DONE();
 }

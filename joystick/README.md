@@ -30,7 +30,8 @@ make -C test test                        # host tests, no hardware
 * Faults latch until the grip is released AND a new zero is captured (1 s of stable, unloaded
   readings within 10 % FS of the factory zero): saturation (open bridge / burn-out resistor),
   implausible jumps (> 5 N between samples, 3 in a row), a frozen value (40 identical samples),
-  a stale channel, zero out of range, no calibration.
+  a stale channel, zero out of range, no calibration. A calibration with a non-finite value counts
+  as none, and a non-finite computed force also reports NO_CAL.
 * Slow zero tracking (tau 10 s) only while the grip is released and the residual force is
   below 0.5 N.
 * Mode button: debounced; a press is accepted only after 300 ms with the stick neutral

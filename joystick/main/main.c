@@ -37,6 +37,7 @@ int cal_load(joy_cal_t *cal)
 }
 int cal_save(const joy_cal_t *cal)
 {
+    if (!joy_cal_finite(cal)) return -1;     /* keep what is stored */
     nvs_handle_t h;
     if (nvs_open("joy", NVS_READWRITE, &h) != ESP_OK) return -1;
     esp_err_t e = nvs_set_blob(h, "cal", cal, sizeof *cal);
