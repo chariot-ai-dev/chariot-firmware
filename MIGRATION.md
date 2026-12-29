@@ -160,6 +160,19 @@ Evidence for items 11 to 17 (2026-12-29): the new tests fail before each fix. 27
 runs at each of `-O0`, `-O1`, `-O2`, `-O3` and `-Os` (gcc, ASan and UBSan). The target build succeeds with 0 warnings;
 `wc_joystick.bin` is 250,848 bytes. `logic/joy_frame.{c,h}` are unchanged.
 
+A second look at items 11 to 17 led to items 18 to 22. The table in item 12 is the state before them.
+
+18. **Fixed: item 15 broke the stop of self-driving.** With GRIP withheld, a rider who already pushed when the grip closed did not
+    stop the chair (162 of 432 simulated grabs), and a disarm could take it from a rider holding on. GRIP is the contact again;
+    flag bit 7, NOT_NEUTRAL, says that the force was not neutral yet. It needs the matching receiver.
+19. **Fixed: the old command was held against a pull-back** for up to 100 ms (877 of 18,000 abrupt changes drove against the hand,
+    now 0). While a step is judged the output is the smaller of both commands.
+20. **Added: a quiet cell is dead at any level.** A slow decay to a level other than raw 0 is found after 0.9 s instead of never, a cell
+    dead since power-on after 0.2 s. Hum of 0.1 N and wandering inputs are still not found.
+21. **Changed: raw 0 counts after 6 samples, not 12.** Wrong output after a fade over 50 / 200 ms: 120 / 220 ms instead of 190 / 300; both
+    cells lost: 150 instead of 220 ms. The price, cuts per minute: pivoting 0.6 to 2.0, calm driving 0.0 to 0.2.
+22. **Added: `make test JOY_RECEIVER=...`** runs the stick against the real sources of the receiver.
+
 Untested: the console, log and NVS code in `main/`, and all thresholds with real cells, a real HX711 and a real hand.
 
 ### Not tested

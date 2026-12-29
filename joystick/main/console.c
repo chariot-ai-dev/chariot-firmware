@@ -89,6 +89,7 @@ static void cmd(char *line)
         printf("seq=%u flags=0x%02x mode=%u fault=%u fx=%.2fN fy=%.2fN thr=%d str=%d age=%ums cal=%s\n",
                s.seq, s.flags, s.mode, s.fault, s.fx_cN / 100.0, s.fy_cN / 100.0, s.throttle, s.steering,
                s.age_ms, g_core.cal.valid ? "yes" : "NO");
+        if (s.flags & JOY_F_NOT_NEUTRAL) printf("gripped, but not neutral yet: the force reads 0 until the stick was left alone for %u ms\n", JOY_GRIP_NEUTRAL_MS);
         refused_note();
         uint32_t age = r5f_age_ms();
         if (age != UINT32_MAX) printf("r5f: last_seq=%u state=0x%02x (%lu ms ago)\n", g_r5f.last_seq, g_r5f.state, (unsigned long)age);

@@ -8,10 +8,18 @@ Hardware: [DESIGN.md](https://github.com/chariot-ai-dev/chariot-device/blob/main
 
 ## Limits of this prototype: wheels off the ground only
 
-**A cell that fades slowly is not detected and gives fully wrong steering.** Two cells give two readings for
-two forces, so nothing is left to check them against. In the simulation, a cell that loses its signal over 1 s
-during a push of 8 N straight ahead turns it into steering of about 40 % until it reaches raw 0, and for good
-if the dead input rests at another level. No threshold can change this.
+**A cell that fades slowly gives wrong steering until it has gone, and some dead cells are never found.** Two cells
+give two readings for two forces, so nothing is left to check them against. In simulation, with a push of 8 N
+ahead, the steering is up to 40 % off:
+
+| Dead input | Wrong output |
+|---|---|
+| fades to raw 0 within 50 / 200 ms | 0.1 / 0.2 s |
+| fades to raw 0 within 1 / 2 s | 0.7 / 1.2 s |
+| fades within 0.2 s to another level, and is quiet there | 1 s |
+| dead since power-on at another level, and quiet | 0.2 s |
+| **with hum of 0.1 N or more, or wandering by about 0.03 N in a second** | **seconds, or as long as the fault lasts** |
+| **half dead: the wrong gain, a slow drift** | **as long as the fault lasts** |
 
 * Run it with the **wheels off the ground**.
 * **No rider with this stick** unless the chair has an independent stop that does not pass through the stick,
@@ -33,6 +41,7 @@ if the dead input rests at another level. No threshold can change this.
 idf.py build
 idf.py -p /dev/ttyACM0 flash monitor     # USB of the ESP32-C3 (data-only cable is fine for flashing)
 make -C test test                        # host tests, no hardware
+make -C test test JOY_RECEIVER=<ardupilot> # also stick and receiver together: a checkout of the ArduPilot fork
 ```
 
 ## Safety behaviour (what the tests cover)
@@ -46,22 +55,28 @@ make -C test test                        # host tests, no hardware
   non-finite value, a zero or near-singular matrix) counts as none, and a non-finite computed force also reports NO_CAL.
 * The force comes from the median of the last 3 samples of each cell, so an isolated corrupt sample
   never reaches the output, whether or not it is frequent enough to be a fault.
-* Lost cells. The matrix turns a dead cell into a sideways push. Two patterns are recognised:
+* Lost cells. The matrix turns a dead cell into a sideways push. Three patterns are recognised:
   * one cell alone makes an **abrupt step** (1.5 N or more, within the settling of the converter), up or down, and
-    does not move afterwards. The output keeps the force from before the step for up to 100 ms, then it is 0, and
-    after 1 s it is a NOISE fault. Letting go is never held. The cell counts again once it follows the
-    hand; a burst of noise is not enough;
-  * a cell stays at **raw 0** (within 1000 counts) for 150 ms while the stick is pushed: output 0, then the fault.
-    Both cells at raw 0 for 150 ms is a fault at once, also at rest. That raw 0 is the level of a dead input is an assumption.
-* **Not detected**, besides the slow fade: a step smaller than 1.5 N or in the middle of a quick movement (found
-  only if it ends at raw 0); wrong gain of a cell; both cells dead when their zeros are within 0.1 N of raw 0 (looks like
-  letting go: output 0, but it drives again when the contact returns), or a dropout of both shorter than 0.25 s;
-  both dead at a level other than raw 0.
+    does not move afterwards. For up to 100 ms, while that is judged, the output is the smaller of the command before
+    the step and the new one, and 0 where they point opposite ways, so stopping never waits. Then it is 0, and after
+    1 s it is a NOISE fault. The cell counts again once it follows the hand; a burst of noise is not enough;
+  * a cell stays at **raw 0** (within 1000 counts) for about 0.2 s while the stick is pushed: output 0, then the fault.
+    Both cells there is a fault at once, also at rest. That raw 0 is the level of a dead input is an assumption;
+  * a cell is **quiet** (moves less than 0.008 N in a quarter to half a second) at any level while the other one moves:
+    output 0, then the fault. This relies on the noise of a dead input being below 100 counts.
+* **Not detected**, besides what the limits above say: an input that takes longer than about 60 ms to settle after it was
+  lost is no abrupt step and is found only by the other two patterns; a step smaller than 1.5 N; a lost cell while the
+  other one shows less than the deadband (output 0, no fault, and it drives again when the contact returns); both cells
+  dead when their zeros are within 0.1 N of raw 0, a dropout of both shorter than 0.2 s (the same), or both dead at
+  another level.
 * A **false fault** is possible with a very steady hand (0.02 N) after an abrupt push that only one cell sees, and
-  with strong vibration around 30 Hz (one per 10 min of driving at 5 N, up to 3 per minute if the converter
-  settles in one sample). Not tuned further: that needs the recordings listed below.
-* The grip counts only once the stick is **really neutral** (< 1.5 N for 320 ms after it closes). Until then the
-  frame says GRIP = 0, so the receiver does not take "pulling back in FORWARD", which is zero output too, for neutral.
+  with strong vibration at 25 to 30 Hz (3 to 5 N: one in 10 to 40 min of driving, at 30 Hz up to 7 a minute if the
+  converter settles in one sample). Not tuned further: that needs the recordings listed below.
+* **GRIP is the contact, nothing else**, in the next frame: a hand on the stick must stop self-driving, however it pushes.
+  The flag NOT_NEUTRAL (bit 7) is set from then on until the force has been neutral (< 1.5 N) for 320 ms, and all forces in
+  the frame are 0 while it is set. The receiver may drive only once it is clear: zero output alone is no proof, pulling
+  back in FORWARD gives it too. A receiver that does not know the bit gets no force either, but it may leave HOLD and
+  release its parking brake: update the receiver before the stick.
 * A stick somebody leans on very steadily while it takes its zero (within 0.1 N for 1 s) is accepted with a wrong
   zero, up to 10 % of full scale per cell. On a shaking chair (from about 0.05 N at 10 Hz) it may not re-arm. Averaging
   instead of the peak-to-peak limit would arm there, but in simulation it also accepts a leaning hand in 73 to 100 %
@@ -127,6 +142,8 @@ calibration the log works too.
 2. Stick at rest, 60 s, twice an hour apart, once cold and once warm: noise, drift, offset of each cell from raw 0.
 3. Each cell unplugged in turn at the amplifier (all four wires, then only E+, then one signal wire), and both, 30 s
    each: the **level and noise of a dead input**. If it is not raw 0 +-1000, `JOY_DEAD_COUNTS` and the rule are wrong.
+   Note **how long the input takes to settle** after the plug is pulled: slower than about 60 ms escapes the rule for
+   steps. Repeat with the motors running (hum) and with the cable moved by hand.
 4. The same while someone pushes with about 8 N: what a real loss looks like. Also a loose plug being wiggled.
 5. A weight of 1 kg cut loose, 5 times: how many samples a step takes (`JOY_LOSS_SPAN`, `JOY_NOISE_JUMP_N`).
 6. At least three people, 5 min each, **wheels off the ground**: calm, brisk, turning, pulling back; pushing as steadily as
