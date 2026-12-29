@@ -1,3 +1,65 @@
-# joystick
+# Force joystick firmware (ESP32-C3)
 
-ESP32-C3 force-stick firmware build (spec lives in chariot-device).
+Reads the two load cells through two HX711 (80 SPS, shared SCK), turns them into a force vector
+with a calibrated 2 x 2 matrix, applies zero tracking, plausibility checks, deadband / shaping
+and the FORWARD / BACK / PIVOT mode button, and sends a JOY_STATE frame every 10 ms on UART1
+to the AI-64's R5F (`../../docs/JOYSTICK-FRAME.md`, v1). The USB port offers a text console.
+Hardware: `../../docs/DESIGN.md` section 10, wiring sheets 11a-11d and 12.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `logic/` | pure C, no ESP-IDF: `joy_frame.c` (frame codec + parser, CRC-16/CCITT-FALSE), `joy_core.c` (zero, plausibility, matrix, shaping, mode, calibration fit), `joy_config.h` (all thresholds) |
+| `test/` | host tests of `logic/` with ASan/UBSan: `make -C test test` |
+| `main/` | ESP-IDF app: HX711 reader (1 ms poll, both chips clocked together), 100 Hz frame task, R5F_STATUS receiver, USB console, WS2812 mode LED, NVS calibration |
+
+## Build and flash
+
+```sh
+. ~/esp/esp-idf-v5.4.1/export.sh          # ESP-IDF 5.4.1, target esp32c3
+idf.py build
+idf.py -p /dev/ttyACM0 flash monitor     # USB of the ESP32-C3 (data-only cable is fine for flashing)
+make -C test test                        # host tests, no hardware
+```
+
+## Safety behaviour (what the tests cover)
+
+* throttle = steering = 0 unless: calibration present, zero captured, grip held, no fault, both
+  HX711 fresh (sample within 30 ms). The R5F additionally checks the hard-wired grip line.
+* Faults latch until the grip is released AND a new zero is captured (1 s of stable, unloaded
+  readings within 10 % FS of the factory zero): saturation (open bridge / burn-out resistor),
+  implausible jumps (> 5 N between samples, 3 in a row), a frozen value (40 identical samples),
+  a stale channel, zero out of range, no calibration.
+* Slow zero tracking (tau 10 s) only while the grip is released and the residual force is
+  below 0.5 N.
+* Mode button: debounced; a press is accepted only after 300 ms with the stick neutral
+  (< 1.5 N), otherwise refused (LED flashes white, MODE_REJECTED flag). BACK / PIVOT fall back
+  to FORWARD after 10 s neutral. BACK limits reverse to 30 %; PIVOT forces throttle 0.
+* Task watchdog (1 s, panic + reboot) on the HX711 and frame tasks; the USB text copy runs in
+  its own low-priority task so a stalled USB host can never delay a frame.
+
+## Console (USB, 115200 or any rate)
+
+```
+help
+status                   current frame fields, faults, last R5F status
+stream on [div] | off    text copy of every div-th frame
+raw                      mean raw counts of the last second
+cal begin                stick unloaded, grip released: record the zero
+cal add <deg> <grams>    hang a weight pulling towards <deg> (0 = forward, 90 = right)
+cal fit                  least-squares matrix, needs >= 4 directions (use 8: every 45 deg)
+cal save | show | clear  store in NVS / print / erase (erase disarms)
+```
+
+Calibration procedure: clamp the chair or the stick, `cal begin`, then for each of 8 directions
+(0, 45, ..., 315 deg) hang a known weight (e.g. 1000 g) on a string over a pulley so it pulls
+the grip horizontally in that direction and type `cal add <deg> 1000`; `cal fit`, check that
+the matrix is plausible, `cal save`, release the grip: the LED turns from red to the mode colour.
+
+## LED
+
+FORWARD green, BACK amber, PIVOT blue; dim while the hand is off the grip; red blinking =
+fault or not calibrated; dim white = zeroing; white flashing = mode change refused;
+magenta blinking = the chair is stopped from outside (e-stop, ELRS / GCS / Linux HOLD: release,
+neutral, re-grip); mode colour blinking while gripped = the R5F waits for 300 ms of neutral.

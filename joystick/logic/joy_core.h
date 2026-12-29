@@ -1,0 +1,67 @@
+/* Joystick core logic: zero capture, plausibility, calibration matrix, shaping, mode state
+ * machine. Pure C (float), no platform code; the ESP32 app and the host tests drive it.
+ *
+ * Use: joy_core_init(); joy_core_set_cal() with stored calibration; then
+ *   joy_core_sample(ch, raw, t_ms)   for every HX711 conversion (any thread, under a lock)
+ *   joy_core_step(now_ms, grip, button, &out) every 10 ms -> fill a JOY_STATE frame from out.
+ */
+#ifndef JOY_CORE_H
+#define JOY_CORE_H
+#include <stdbool.h>
+#include <stdint.h>
+#include "joy_config.h"
+
+typedef struct {
+    float m[2][2];          /* force (N) = m * (raw - zero), rows fx, fy; columns cell A, B */
+    float zero0[JOY_NCH];   /* factory zero (counts) recorded at calibration */
+    bool valid;
+} joy_cal_t;
+
+typedef struct {
+    /* outputs, ready for the frame */
+    uint8_t flags, mode, fault, age_ms;
+    float fx, fy;           /* N */
+    float throttle, steering; /* -1..1 */
+    float mag;              /* |F| in N */
+} joy_out_t;
+
+typedef struct {
+    joy_cal_t cal;
+    /* per channel */
+    int32_t last_raw[JOY_NCH];
+    uint32_t last_t[JOY_NCH];
+    bool have[JOY_NCH];
+    int32_t win[JOY_NCH][JOY_ZERO_WINDOW];
+    int win_n[JOY_NCH], win_i[JOY_NCH];
+    float zero[JOY_NCH];
+    int jumps[JOY_NCH];
+    int same[JOY_NCH];
+    uint8_t pending_fault;  /* set by sample(), consumed by step() */
+    /* state */
+    bool armed, zero_valid;
+    uint8_t fault;          /* latched first fault since the last re-arm */
+    uint8_t mode;
+    uint32_t neutral_since, reject_until, last_step;
+    bool neutral_known;
+    int btn_count; bool btn_stable, btn_prev;
+} joy_core_t;
+
+void joy_core_init(joy_core_t *c);
+void joy_core_set_cal(joy_core_t *c, const joy_cal_t *cal);
+void joy_core_sample(joy_core_t *c, int ch, int32_t raw, uint32_t t_ms);
+void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button_pressed, joy_out_t *out);
+
+/* shaping + mode mapping (exposed for tests): force vector -> throttle/steering */
+void joy_shape(float fx, float fy, uint8_t mode, float *throttle, float *steering);
+
+/* calibration fit: n samples of (raw - zero) per cell and the known force vector (N) */
+typedef struct {
+    double srr[2][2], sfr[2][2];
+    int n;
+    float dirs_deg[16]; int ndirs;
+} joy_calfit_t;
+void joy_calfit_init(joy_calfit_t *f);
+void joy_calfit_add(joy_calfit_t *f, float r_a, float r_b, float force_n, float dir_deg);
+int  joy_calfit_solve(const joy_calfit_t *f, float m[2][2]); /* 0 ok, <0 not enough / ill-conditioned */
+
+#endif

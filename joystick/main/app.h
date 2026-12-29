@@ -1,0 +1,24 @@
+/* shared state between the tasks of the joystick firmware */
+#ifndef APP_H
+#define APP_H
+#include <stdbool.h>
+#include <stdint.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "joy_core.h"
+#include "joy_frame.h"
+
+extern joy_core_t g_core;            /* guarded by g_lock */
+extern SemaphoreHandle_t g_lock;
+extern volatile bool g_stream;       /* console: print every frame as text */
+extern volatile int g_stream_div;
+extern joy_status_t g_r5f;           /* last R5F_STATUS */
+extern volatile uint32_t g_r5f_ms;   /* when it arrived (0 = never) */
+extern joy_state_t g_last;           /* last frame sent */
+
+uint32_t app_ms(void);
+int cal_load(joy_cal_t *cal);
+int cal_save(const joy_cal_t *cal);
+int cal_erase(void);
+void console_task(void *arg);
+#endif
