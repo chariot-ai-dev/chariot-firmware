@@ -23,8 +23,11 @@ variant. The variant is in the file name and in `BUILD-INFO`.
 
 - Not released, and not approved for a chair. Nothing built here has been run on a board. The HIL reference below has
   only an incomplete board run on record.
-- `hil` says nothing about how motors, brakes or sensors behave: it runs none of them. Its simulated chair also uses a
-  wrong track width (0.56 m in `SIM_ChairPlant.h`); a fix is proposed and not in the pinned commit.
+- `hil` says nothing about how motors, brakes or sensors behave: it runs none of them. Its simulated chair differs
+  from the real one: the pinned `SIM_ChairPlant.h` has a track of 0.56 m, measured on the chair is 0.565 m, so it
+  turns about 0.9 % too fast for the same wheel speeds. It also has a wheel radius of 0.1775 m instead of the nominal
+  0.15875 m, which does not enter the motion. The values' source is chariot-device `geometry/chair-geometry.yaml`;
+  a correction exists and is not in the pinned commit.
 - Building does not install. These scripts never contact a board. Flashing or loading an image needs the owner's
   go for that action.
 
