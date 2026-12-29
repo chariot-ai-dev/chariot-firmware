@@ -34,6 +34,14 @@ make -C test test                        # host tests, no hardware
   non-finite value, a zero or near-singular matrix) counts as none, and a non-finite computed force also reports NO_CAL.
 * The force comes from the median of the last 3 samples of each cell, so an isolated corrupt sample
   never reaches the output, whether or not it is frequent enough to be a fault.
+* A cell that dies (excitation or wire lost, DOUT stuck low) reads a constant level near zero, which
+  the matrix turns into a sideways push. If one cell drops alone and stays flat, or stays flat while
+  the other one moves by 3 N, the output is 0 at once and after 200 ms it is a NOISE fault.
+  **Not detected**: a slow drift or a wrong gain of one cell; a dead input that still picks up noise;
+  a cell that carried little force when it died (up to about 25 % output error, until the push
+  changes); a dead cell while nobody pushes, until the next push (up to 15 % output for a moment).
+  Two cells give two readings for two forces, so nothing is left to check them against: that takes
+  a third cell. A push exactly across one cell by an unnaturally steady hand can cause a false fault.
 * Slow zero tracking (tau 10 s) only while the grip is released and the residual force is
   below 0.5 N, and never more than 1 N from the captured zero: a load that was tracked and then
   goes away leaves less than the deadband.

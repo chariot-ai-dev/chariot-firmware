@@ -59,6 +59,54 @@ static int32_t median3(int32_t a, int32_t b, int32_t c)
     return c < lo ? lo : c > hi ? hi : c;
 }
 
+/* distance to "no signal": an unloaded cell reads its zero, one without excitation the converter's, 0 */
+static float level(const joy_core_t *c, int ch, int32_t v)
+{
+    return fminf(fabsf((float)v - c->zero[ch]), fabsf((float)v));
+}
+
+/* after every pair of samples: follow the flat runs */
+static void track_flat(joy_core_t *c)
+{
+    memmove(c->hist[1], c->hist[0], sizeof c->hist[0] * JOY_LOSS_SPAN);
+    for (int ch = 0; ch < JOY_NCH; ch++) c->hist[0][ch] = c->val[ch];
+    if (c->hist_n <= JOY_LOSS_SPAN) c->hist_n++;
+    for (int ch = 0; ch < JOY_NCH; ch++) {
+        int oth = 1 - ch;
+        int32_t v = c->val[ch], w = c->val[oth];
+        int32_t lo = v < c->flat_lo[ch] ? v : c->flat_lo[ch], hi = v > c->flat_hi[ch] ? v : c->flat_hi[ch];
+        if (c->hist_n > 1 && (float)(hi - lo) * cell_scale(&c->cal, ch) <= JOY_FLAT_N) {
+            c->flat_lo[ch] = lo; c->flat_hi[ch] = hi;
+            if (w < c->other_lo[ch]) c->other_lo[ch] = w;
+            if (w > c->other_hi[ch]) c->other_hi[ch] = w;
+            continue;
+        }
+        c->flat_lo[ch] = c->flat_hi[ch] = v;                  /* it moved: a new run */
+        c->other_lo[ch] = c->other_hi[ch] = w;
+        c->dropped[ch] = c->suspect[ch] = false;
+        if (c->hist_n > JOY_LOSS_SPAN) {
+            const int32_t *old = c->hist[JOY_LOSS_SPAN];
+            float d = fabsf((float)(v - old[ch])) * cell_scale(&c->cal, ch);
+            float e = fabsf((float)(w - old[oth])) * cell_scale(&c->cal, oth);
+            c->dropped[ch] = d >= JOY_LOSS_DROP_N && e < JOY_LOSS_OTHER * d && level(c, ch, v) < level(c, ch, old[ch]);
+        }
+    }
+}
+
+/* does the force rest on a cell that looks dead? latches the fault when it has looked so for JOY_LOSS_MS */
+static bool lost_cell(joy_core_t *c, uint32_t now_ms)
+{
+    bool any = false;
+    for (int ch = 0; ch < JOY_NCH; ch++) {
+        float other = (float)(c->other_hi[ch] - c->other_lo[ch]) * cell_scale(&c->cal, 1 - ch);
+        if (!c->dropped[ch] && other < JOY_LOSS_N) { c->suspect[ch] = false; continue; }
+        any = true;
+        if (!c->suspect[ch]) { c->suspect[ch] = true; c->suspect_since[ch] = now_ms; }
+        else if (now_ms - c->suspect_since[ch] >= JOY_LOSS_MS) set_fault(c, (uint8_t)(JOY_FAULT_NOISE_A + ch));
+    }
+    return any;
+}
+
 void joy_core_sample(joy_core_t *c, int ch, int32_t raw, uint32_t t_ms)
 {
     if (ch < 0 || ch >= JOY_NCH) return;
@@ -84,6 +132,7 @@ void joy_core_sample(joy_core_t *c, int ch, int32_t raw, uint32_t t_ms)
     c->last_raw[ch] = raw;
     c->last_t[ch] = t_ms;
     c->have[ch] = true;
+    if (ch == JOY_NCH - 1) track_flat(c);
     c->win[ch][c->win_i[ch]] = raw;
     c->win_i[ch] = (c->win_i[ch] + 1) % JOY_ZERO_WINDOW;
     if (c->win_n[ch] < JOY_ZERO_WINDOW) c->win_n[ch]++;
@@ -208,6 +257,10 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
     float mag = sqrtf(fx * fx + fy * fy);
     if (!isfinite(mag)) { set_fault(c, JOY_FAULT_NO_CAL); fx = fy = mag = 0; }  /* also if fx or fy is not finite */
 
+    bool lost = false;
+    if (grip && c->armed && mag >= JOY_DEADBAND_N) lost = lost_cell(c, now_ms);
+    else for (int ch = 0; ch < JOY_NCH; ch++) c->suspect[ch] = false;
+
     /* mode state machine: needs neutral for a while; uses force even with the grip released */
     bool neutral = mag < JOY_DEADBAND_N;
     if (!c->neutral_known) { c->neutral_since = now_ms; c->neutral_known = true; }
@@ -237,7 +290,7 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
                          (c->rejected ? JOY_F_MODE_REJECTED : 0) |
                          (mag > JOY_OVERLOAD_N ? JOY_F_OVERLOAD : 0));
     o->age_ms = newest_age > 255 ? 255 : (uint8_t)newest_age;
-    if (grip && c->armed && c->fault == JOY_FAULT_NONE && !stale)
+    if (grip && c->armed && c->fault == JOY_FAULT_NONE && !stale && !lost)
         joy_shape(fx, fy, c->mode, &o->throttle, &o->steering);
     c->last_step = now_ms;
 }

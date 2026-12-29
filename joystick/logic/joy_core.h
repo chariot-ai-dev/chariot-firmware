@@ -40,6 +40,12 @@ typedef struct {
     int jump_dir[JOY_NCH], jump_age[JOY_NCH];   /* last jump: sign, samples ago */
     int spikes[JOY_NCH];    /* leaky count */
     int same[JOY_NCH];
+    /* loss of a cell: the run of flat samples of each channel */
+    int32_t hist[JOY_LOSS_SPAN + 1][JOY_NCH]; int hist_n;     /* val, newest first */
+    int32_t flat_lo[JOY_NCH], flat_hi[JOY_NCH];
+    int32_t other_lo[JOY_NCH], other_hi[JOY_NCH];             /* the other channel since the run began */
+    bool dropped[JOY_NCH];                                    /* the run began with a drop of this channel alone */
+    bool suspect[JOY_NCH]; uint32_t suspect_since[JOY_NCH];   /* set and used by step(), cleared by a new run */
     uint8_t pending_fault;  /* set by sample(), consumed by step() */
     /* state */
     bool armed, zero_valid;

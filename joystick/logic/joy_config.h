@@ -25,6 +25,17 @@
 #define JOY_NOISE_LIMIT      75       /* NOISE fault: the third spike in a row, or 3 within 15 samples */
 #define JOY_FROZEN_COUNT     40       /* identical raw values in a row (0.5 s) -> NOISE fault: a live bridge always shows noise */
 
+/* Loss of one cell (excitation or wire lost, DOUT stuck): its reading goes flat at some level while the other
+ * one still sees the hand. A hand is never this steady on one axis while it moves the other. */
+#define JOY_FLAT_N           0.04f    /* flat = peak-to-peak within this: 3 x that of the noisiest acceptable cell
+                                       * (sd 100 counts at about 2e-5 N/count, 6.6 sd = 0.013 N) */
+#define JOY_LOSS_DROP_N      JOY_DEADBAND_N  /* a drop of one cell alone that counts: less cannot drive the chair by itself */
+#define JOY_LOSS_N           3.0f     /* change of the other cell against a flat one: 2 x deadband, < 10 % output; lower
+                                       * limits stop pushes that happen to run straight across one cell */
+#define JOY_LOSS_OTHER       0.25f    /* the other cell moved less than this part of it */
+#define JOY_LOSS_SPAN        5        /* samples for a step to settle: 4 conversions, + 1 for the median */
+#define JOY_LOSS_MS          200u     /* the output is zero at once; flat for this long -> fault */
+
 #define JOY_CELL_FS_N        19.6f    /* 2 kg cell */
 #define JOY_OVERLOAD_N       23.5f    /* 1.2 x FS: OVERLOAD flag */
 
