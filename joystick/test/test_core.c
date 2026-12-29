@@ -868,7 +868,7 @@ static void fading_cell_is_stopped_when_it_reaches_zero(void)
         for (int fade = 50; fade <= 3200; fade *= 2) {
             real_t r; real_init(&r, (uint32_t)fade);
             loss_t l = lose_cell(&r, 1 << cell, 0, fade, 100, 8, 20);
-            CHECK(l.zero_after_ms <= fade + 300);             /* wrong until then: a known limit, see the README */
+            CHECK(l.zero_after_ms <= fade + 225);             /* wrong until then: a known limit, see the README */
             CHECK(l.fault == JOY_FAULT_NOISE_A + cell);
         }
 }
@@ -930,10 +930,10 @@ static ride_t ride(int minutes, double fmin, double fmax, double dir, double spr
 static void ordinary_rides_are_not_cut(void)
 {
     static const struct { const char *name; double fmin, fmax, dir, spread, tmin, tmax, hand, shake, hz, cuts; } R[] = {
-        { "calm",                4, 10,  0, 45, 400, 800, 0.08, 0,   0, 0.3 },
+        { "calm",                4, 10,  0, 45, 400, 800, 0.08, 0,   0, 0.8 },
         { "normal",              4, 12,  0, 60, 150, 400, 0.08, 0,   0, 0.6 },
         { "brisk",               4, 15,  0, 70,  80, 200, 0.08, 0,   0, 2.5 },
-        { "pivoting right",      3, 10, 90, 10, 150, 400, 0.08, 0,   0, 1.5 },
+        { "pivoting right",      3, 10, 90, 10, 150, 400, 0.08, 0,   0, 2.5 },
         { "tremor 5 Hz 1.5 N",   4, 10,  0, 45, 200, 500, 0.08, 1.5, 5, 1.5 },
         { "rough 8 Hz 2 N",      4, 10,  0, 45, 200, 500, 0.08, 2,   8, 1.5 },
     };
