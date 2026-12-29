@@ -18,7 +18,7 @@
 - `joystick/README.md`: links to the frame spec and the design now point at chariot-device; the ESP-IDF path is `$IDF_PATH`.
 - `joystick/test/test_frame.c`: an intermittent failure fixed (below).
 - CI: `.github/workflows/check.yml` (host tests, hygiene) and `joystick-esp32c3.yml` (target build, on changes to `joystick/`).
-- The firmware sources (`logic/`, `main/`) are as imported except for the two fixes in items 3 and 4 below. Their comments still say `docs/JOYSTICK-FRAME.md` and
+- The firmware sources (`logic/`, `main/`) are as imported except for the fixes in items 3 to 10 below. Their comments still say `docs/JOYSTICK-FRAME.md` and
   `docs/DESIGN.md`: those files are in chariot-device (`joystick/JOYSTICK-FRAME.md`, `docs/DESIGN.md`).
 
 ### Evidence (pascal, 2026-12-29)
@@ -61,7 +61,7 @@ Compared by reading; the two ends have not been connected.
 
 ### Known at the import
 
-A behaviour change in this firmware needs its own review. Items 1 and 2 are open; 3 and 4 are fixed.
+A behaviour change in this firmware needs its own review. Items 1 and 2 are open; 3 to 10 are fixed.
 
 1. **`OVERVOLT` is never sent.** `R5F_STATUS` state bit 3 is specified, but the receiver never sets it, although its
    motor layer tracks over-voltage. The status frame is informational, and the stick does not use this bit.
@@ -74,8 +74,7 @@ A behaviour change in this firmware needs its own review. Items 1 and 2 are open
      caller's matrix untouched, and `cal_save` refuses to store one. `joy_core_set_cal` treats a calibration with a
      non-finite matrix, N-per-count scale or factory zero as absent (NO_CAL), which covers NVS. A non-finite computed
      force gives zero output and latches NO_CAL.
-   - No plausibility limit beyond finiteness was added. A finite but useless calibration is still accepted: four points
-     of 0 g give a zero matrix, which arms with no fault and does not drive (reproduced on the host).
+   - This fix checks finiteness only; item 8 adds the plausibility limits.
    - Tested on the host: NaN, +inf and -inf in each point value, matrix element and factory zero, and in the
      captured zero; overflow of the scale, the force and the fit. These tests fail on the code before the fix.
    - Untested: the console, `cal_save` and the NVS load in `main/` (compiled and read only), and anything on an ESP32.
@@ -91,9 +90,41 @@ A behaviour change in this firmware needs its own review. Items 1 and 2 are open
    - Untested: the task interleaving itself, the time under the lock in `frame_task`, and the `R5F_STATUS` age. They
      are in `main/`, compiled and read only; the race has never been seen on a chip.
 
-Evidence for both fixes (pascal, 2026-12-29): 27 frame checks and 3037 core checks pass in 100 runs at each of `-O0`,
+Evidence for items 3 and 4 (pascal, 2026-12-29): 27 frame checks and 3037 core checks pass in 100 runs at each of `-O0`,
 `-O1`, `-O2`, `-O3` and `-Os` (gcc, ASan and UBSan). The target build succeeds with 0 warnings; `wc_joystick.bin` is
 232,640 bytes (0x38cc0). `logic/joy_frame.{c,h}` are unchanged.
+
+An independent review of the stick found more, all from the import; items 5 to 10 were reproduced on the host first.
+
+5. **Fixed in `c0cc81e`: a lost cell steered the chair.** Cell A without excitation turned an 8 N forward push into
+   steering 890 of 1000 with no fault. Now a cell that drops alone and stays flat, or stays flat while the other one
+   moves by 3 N, gives zero output at once and a NOISE fault after 200 ms.
+   - Simulated losses during a push (16,000; 3 to 20 N, any direction, dead level within 2 N of the unloaded one): when
+     the reading changed by 3.5 N or more, no wrong output (over 100 of 1000) lasted longer than 300 ms. In 85 cases
+     (0.5 %), all with a smaller change, it lasted longer, with an error of at most 246 of 1000.
+   - False faults in 20,000 simulated pushes per row: 0 in random directions; 0.02 % aimed exactly across one cell. With
+     a hand 4 times steadier than modelled: 0.1 % and 16 %. The hand model is an assumption, not a measurement.
+   - **Two cells cannot show:** a slow drift or wrong gain of one cell; a dead input that still picks up noise; a cell
+     that carried little force when it died; a dead cell before the next push. A third cell, not in line with the others,
+     covers these. Sensing the excitation at each cell covers a lost supply wire only.
+6. **Fixed in `80f1059`: isolated corrupt samples reached the output**, up to throttle 500 with no hand force. Now the
+   force uses the median of 3 samples, and spikes (up and back within 2 samples) are counted. The old check for 3 jumps
+   in a row also faulted on normal use: 16 % of simulated pushes in random directions. Two corrupt samples in a row still
+   pass the median, for at most 25 ms.
+7. **Fixed in `c57e84e`: zero tracking had no total bound.** Now 1 N from the captured zero. A steady lean while the zero is
+   captured is still accepted within 10 % of full scale (1.96 N per cell), as designed.
+8. **Fixed in `a3ac59d`: useless or wrong calibrations were accepted.** Limits and reasons are in `joy_config.h`. An error
+   shared by all points (0 and 180 swapped with 4 directions, a rotation, a scale) cannot be seen in the fit; the README
+   and the console ask for a check of the signs by hand. A calibration stored earlier that fails the new limits gives
+   NO_CAL: calibrate again.
+9. **Fixed in `e773a53`: a frozen cell re-armed with the grip open, and a data gap skipped the 1 s zero.** A fault now empties
+   the zero window.
+10. **Fixed in `c4055c8`: MODE_REJECTED appeared after 24.8 days of uptime** without a refusal.
+
+Evidence for items 5 to 10 (pascal, 2026-12-29): the new tests fail before each fix. 27 frame checks and 17,214 core checks
+pass in 50 runs at each of `-O0`, `-O1`, `-O2`, `-O3` and `-Os` (gcc, ASan and UBSan). The target build succeeds with 0
+warnings; `wc_joystick.bin` is 237,856 bytes. Untested: the console and NVS code in `main/`, and all thresholds with real
+cells, a real HX711 and a real hand. Check the noise, the settling and the flat limit (`JOY_FLAT_N`) on the first build.
 
 ### Not tested
 
