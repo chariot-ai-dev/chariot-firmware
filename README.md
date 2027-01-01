@@ -18,6 +18,7 @@ L1 integration: R5F image, ArduRover parameter baselines, bench and HIL fixtures
 | `board/` | device-tree overlays, keep-psc module, remoteproc setup |
 | `params/` | the ArduRover parameter baselines per board and target (single owner) |
 | `joystick/` | ESP32-C3 force-stick firmware and its host tests (frame spec: [chariot-device](https://github.com/chariot-ai-dev/chariot-device/blob/main/joystick/JOYSTICK-FRAME.md)) |
+| `camera-node/` | IMU, microphone and lamps beside each camera (ESP32-C3): frame codec and lamp logic with host tests, no app yet (DRAFT frame spec: [chariot-device](https://github.com/chariot-ai-dev/chariot-device/blob/main/camera-node/SPI-FRAME.md)) |
 | `bench/` | board bench and HIL fixtures and tests; V3 physical cases held, not run |
 
 ## Rules

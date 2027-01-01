@@ -7,6 +7,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make -C joystick/test test
+  camera-node-host-tests:
+    # The pure logic of the camera node (SPI frame codec, lamps, blinking, loss of the link) with ASan and UBSan.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C camera-node/test test
   hygiene:
     runs-on: ubuntu-24.04
     steps:
