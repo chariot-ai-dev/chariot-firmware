@@ -10,7 +10,7 @@ The variants differ in safety: some can move the chair. A person picks the varia
 
 | Variant | Motors | Use |
 |---|---|---|
-| `hil` | **No motor bridge code**, but it does set up the motor pins: [below](#pins-in-the-hil-image). The chair is simulated inside the firmware | simulation on the board |
+| `hil` | The rules of the motor bridge (parking brake, stops, timeouts) on simulated motors, **no code for the pins**. Zephyr still sets up the motor pins: [below](#pins-in-the-hil-image). The chair is simulated inside the firmware | simulation on the board |
 | `imu,imu-spi,joystick,cam-imu,bench` | **Drives the motors, duty capped at 25 %.** Arms on mock sensors if no real IMU answers | the bench session, under its procedure only |
 | any set without `bench`, e.g. `imu,joystick` | **Drives the motors with no duty cap** | none approved |
 | `base` | **Contains the motor bridge with no duty cap.** Mock sensors block arming | none approved |
@@ -23,7 +23,7 @@ variant. The variant is in the file name and in `BUILD-INFO`.
 
 - Not released, and not approved for a chair. Nothing built here has been run on a board. The HIL reference below has
   only an incomplete board run on record.
-- `hil` says nothing about how motors, brakes or sensors behave: it runs none of them. Its simulated chair differs
+- `hil` says nothing about how motors, brakes or sensors behave: it runs none of them, only the rules that command them. Its simulated chair differs
   from the real one: the pinned `SIM_ChairPlant.h` has a track of 0.56 m, measured on the chair is 0.565 m, so it
   turns about 0.9 % too fast for the same wheel speeds. It also has a wheel radius of 0.1775 m instead of the nominal
   0.15875 m, which does not enter the motion. The values' source is chariot-device `geometry/chair-geometry.yaml`;
@@ -33,7 +33,7 @@ variant. The variant is in the file name and in `BUILD-INFO`.
 
 ## Pins in the `hil` image
 
-`hil` leaves out the motor bridge code, but its devicetree still enables the motor PWM and GPIO blocks, so Zephyr's
+`hil` leaves out the code that drives the motor pins, but its devicetree still enables the motor PWM and GPIO blocks, so Zephyr's
 drivers configure those pins at every start. It is **not** true that the image drives no pin.
 
 **Proven by reading** the image `961eea85…` (its ELF, `.config` and devicetree) and the sources at the pinned commits;
