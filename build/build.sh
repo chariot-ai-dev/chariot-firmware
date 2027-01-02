@@ -97,6 +97,7 @@ grep -qx 'ZEPHYR_BASE:[A-Z]*=/ws/zephyr' "$z/CMakeCache.txt" || die "the build u
 has() { grep -qx "CONFIG_AP_HAL_ZEPHYR_$1" "$z/zephyr/.config"; }
 cap="no duty cap"
 freeze=FREEZE-TEST-NOT-FOR-A-CHAIR            # Freeze.cpp prints it: a packet can freeze the core
+grep -qx CONFIG_SOC_TI_K3_R5F_ERRATUM_I2099=y "$z/zephyr/.config" || die "variant $name without the workaround for the core's deadlock (i2099)"
 has WATCHDOG=y || die "variant $name without the watchdog of the core"
 sim_stick=SIMULATED-STICK-NOT-FOR-A-CHAIR    # JoystickSimPins.h prints it: a stick that a program on Linux can move
 if [ "$name" = hil ]; then
