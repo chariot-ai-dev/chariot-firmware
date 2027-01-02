@@ -19,6 +19,13 @@ The variants differ in safety: some can move the chair. A person picks the varia
 the script checks the motor bridge, the duty cap and the simulation switch in the resulting configuration against the
 variant. The variant is in the file name and in `BUILD-INFO`.
 
+**No real motors with a `joystick` image before the dead-man stage was measured with a halted core.** If the core stops, the PWM, enable
+and brake pins keep their last state, and a released brake stays released. Only the external stage then switches the outputs off: it
+waits for edges on `DRV_ARM` and gives up after about 10 ms, by design. A core has stopped in a simulation run, and the images have no
+hardware watchdog. So first halt the core with the outputs on and no motor connected, and measure at the outputs of the stage that all
+eight go off, how long it takes, and that they stay off. Write the numbers into the record of the stage; without them the motors stay
+unplugged.
+
 ## What the images are not
 
 - Not released, and not approved for a chair. Nothing built here has been run on a board. The HIL reference below has
