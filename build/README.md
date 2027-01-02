@@ -1,6 +1,8 @@
 # build
 
 Builds the wheelchair's R5F firmware: ArduRover on Zephyr for the MAIN R5FSS1 core 0 of the BeagleBone AI-64.
+**Nothing in here is released for real motors.** Only the `hil` images are in use, and their motors are simulated.
+
 All inputs are pinned in [`inputs.lock`](inputs.lock), and the compile runs without a network.
 
 ## Choose a variant first
@@ -32,8 +34,8 @@ unplugged.
 
 ## What the images are not
 
-- Not released, and not approved for a chair. Nothing built here has been run on a board. The HIL reference below has
-  only an incomplete board run on record.
+- Not released, and not approved for a chair. Only the `hil` images are
+  meant for a board so far, with simulated motors.
 - `hil` says nothing about how motors, brakes or sensors behave: it runs none of them, only the rules that command them. Its simulated chair differs
   from the real one: the pinned `SIM_ChairPlant.h` has a track of 0.56 m, measured on the chair is 0.565 m, so it
   turns about 0.9 % too fast for the same wheel speeds. It also has a wheel radius of 0.1775 m instead of the nominal
@@ -130,7 +132,7 @@ The build uses `perotheia/zephyr` at the commit in `inputs.lock`, through `ZEPHY
 
 The surviving reference is a HIL image, sha256 `e0c86f437381a961c54b5600d96339fa70b99301c5e3b88cc9ecaef2efe763c4`.
 It was built just before its sources were committed, so it carries the id of the parent commit in its version strings.
-With that id, this recipe reproduces it **byte for byte**:
+With that id and the `inputs.lock` of that time (ArduPilot `10729151`, Zephyr `acd7993b`), this recipe reproduced it **byte for byte**:
 
 ```
 build/build.sh --variant hil --embed-commit 4e256ff74bb15a2c5fc9e7b679a445f3d92c9c7b --out OUTDIR WORKDIR
@@ -142,14 +144,13 @@ file itself is not published. For `compare.py`, use an ELF built with this comma
 `--embed-commit` is for this comparison only: the image then names a commit it was not built from. Without it, the
 image names the pinned commit; it then differs from the reference in 20 loaded bytes, the version data.
 
-Two clean builds from two separate fetches gave the same file, so a hash identifies a build. With the pinned commit's
-own id, one build of each gave:
+Two clean builds from two separate fetches gave the same file, so a hash identifies a build. One build of each with the pinned
+commits (ArduPilot `dc1a2d5`, Zephyr `3d1bd5e1e`) gave:
 
-| Variant | sha256 of the ELF |
+| Image | sha256 of the ELF |
 |---|---|
-| `hil` | `961eea85190c6fda46ae2a8b274f334793335830f111bfd0d7864ad9bd6e27cb` |
-| `imu,imu-spi,joystick,cam-imu,bench` | `f02fa97c64787491ef4d9a374fc088cf87b49cc0c4ac8e5c3a484f61a2dccab9` |
+| `--variant hil` | `e2265c195114f388af884d354acaebf6da1530361cdf1df271613a0744cbf4bc` |
+| `--variant hil --like-chair` | `3d0f92c3d7f578d3bbc4c3edd05ef4c06447129dfaf238ed579d2b7b8234c4ba` |
 
-The bench image is **not** the prototype's staged BENCH image (`0031c370b7d5...`), which names an older ArduPilot
-commit, `7956f14d`. The other variants were not built. On five cores a build took 5 to 9 minutes on an idle
+On five cores a build took 5 to 9 minutes on an idle
 host, and 16 minutes with a second build on the same cores.
