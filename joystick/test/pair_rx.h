@@ -7,11 +7,11 @@
 
 typedef struct {
     uint32_t now_ms, hold_ack;
-    bool line, vehicle_armed, remote_hold;
+    bool line, vehicle_armed, remote_hold, parked;
 } rx_in_t;
 
 typedef struct {
-    bool owns, driving, want_hold, want_manual, need_neutral;
+    bool owns, driving, want_hold, want_manual, start_self;
     int throttle, steering;       /* -1000..1000 */
     uint32_t hold_seq;
 } rx_out_t;

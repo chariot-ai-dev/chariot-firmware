@@ -1,4 +1,4 @@
-/* Joystick UART frame codec, spec: docs/JOYSTICK-FRAME.md (v1). Pure C, no platform code. */
+/* Joystick UART frame codec, spec: docs/JOYSTICK-FRAME.md (v2). Pure C, no platform code. */
 #ifndef JOY_FRAME_H
 #define JOY_FRAME_H
 #include <stddef.h>
@@ -6,7 +6,7 @@
 
 #define JOY_SYNC0 0xA5
 #define JOY_SYNC1 0x5A
-#define JOY_TYPE_STATE  0x01
+#define JOY_TYPE_STATE  0x02   /* 0x01 was v1, with a grip switch and modes: not understood any more, on purpose */
 #define JOY_TYPE_STATUS 0x81
 #define JOY_STATE_LEN   14
 #define JOY_STATUS_LEN  4
@@ -14,19 +14,21 @@
 #define JOY_STATE_FRAME_BYTES  (4 + JOY_STATE_LEN + 2)
 #define JOY_STATUS_FRAME_BYTES (4 + JOY_STATUS_LEN + 2)
 
-enum { JOY_F_GRIP = 1u << 0, JOY_F_ARMED = 1u << 1, JOY_F_FAULT = 1u << 2, JOY_F_CALIBRATED = 1u << 3,
-       JOY_F_ZEROING = 1u << 4, JOY_F_MODE_REJECTED = 1u << 5, JOY_F_OVERLOAD = 1u << 6,
-       JOY_F_NOT_NEUTRAL = 1u << 7 }; /* from the closing of the grip until the force has been neutral long enough */
-enum { JOY_MODE_FORWARD = 0, JOY_MODE_BACK = 1, JOY_MODE_PIVOT = 2 };
+/* The stick says what the hand does and decides nothing: the rule of the one button (CH-REQ-11) is the receiver's.
+ * ahead and right are also there with the button open, for the wishes in self-driving: they never are a command. */
+enum { JOY_F_BUTTON = 1u << 0, JOY_F_ARMED = 1u << 1, JOY_F_FAULT = 1u << 2, JOY_F_CALIBRATED = 1u << 3,
+       JOY_F_ZEROING = 1u << 4, JOY_F_OVERLOAD = 1u << 6 };    /* the other bits are 0 */
 enum { JOY_FAULT_NONE = 0, JOY_FAULT_SAT_A, JOY_FAULT_SAT_B, JOY_FAULT_STALE_A, JOY_FAULT_STALE_B,
        JOY_FAULT_NOISE_A, JOY_FAULT_NOISE_B, JOY_FAULT_ZERO_RANGE, JOY_FAULT_NO_CAL, JOY_FAULT_BOOT };
 enum { JOY_S_ACTIVE = 1u << 0, JOY_S_ESTOP_OPEN = 1u << 1, JOY_S_HOLD = 1u << 2, JOY_S_OVERVOLT = 1u << 3,
-       JOY_S_NEED_NEUTRAL = 1u << 4, JOY_S_REMOTE_STOP = 1u << 5 };
+       JOY_S_NEED_PUSH = 1u << 4, JOY_S_REMOTE_STOP = 1u << 5,
+       JOY_S_READY = 1u << 6,      /* let both go now, and the chair goes on by itself */
+       JOY_S_SELF = 1u << 7 };
 
 typedef struct {
-    uint8_t seq, flags, mode, fault;
+    uint8_t seq, flags, fault;     /* and one byte 0 between the last two */
     int16_t fx_cN, fy_cN;          /* 0.01 N */
-    int16_t throttle, steering;    /* -1000..1000 */
+    int16_t ahead, right;          /* -1000..1000 of a full push, + = ahead, + = to the right */
     uint8_t age_ms;
 } joy_state_t;
 

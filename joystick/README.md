@@ -1,9 +1,9 @@
 # Force joystick firmware (ESP32-C3)
 
 Reads the two load cells through two HX711 (80 SPS, shared SCK), turns them into a force vector
-with a calibrated 2 x 2 matrix, applies zero tracking, plausibility checks, deadband / shaping
-and the FORWARD / BACK / PIVOT mode button, and sends a JOY_STATE frame every 10 ms on UART1
-to the AI-64's R5F ([JOYSTICK-FRAME.md](https://github.com/chariot-ai-dev/chariot-device/blob/main/joystick/JOYSTICK-FRAME.md), v1, in chariot-device). The USB port offers a text console.
+with a calibrated 2 x 2 matrix, applies zero tracking, plausibility checks, deadband / shaping,
+reads the one button on top of the stick, and sends a JOY_STATE frame every 10 ms on UART1
+to the AI-64's R5F ([JOYSTICK-FRAME.md](https://github.com/chariot-ai-dev/chariot-device/blob/main/joystick/JOYSTICK-FRAME.md), v2, in chariot-device). The USB port offers a text console.
 Hardware: [DESIGN.md](https://github.com/chariot-ai-dev/chariot-device/blob/main/docs/DESIGN.md) section 10, wiring sheets 11a-11d and 12.
 
 ## Limits of this prototype: wheels off the ground only
@@ -30,9 +30,9 @@ ahead, the steering is up to 40 % off:
 
 | Path | What |
 |---|---|
-| `logic/` | pure C, no ESP-IDF: `joy_frame.c` (frame codec + parser, CRC-16/CCITT-FALSE), `joy_core.c` (zero, plausibility, matrix, shaping, mode, calibration fit), `joy_config.h` (all thresholds) |
-| `test/` | host tests of `logic/` with ASan/UBSan: `make -C test test` |
-| `main/` | ESP-IDF app: HX711 reader (1 ms poll, both chips clocked together), 100 Hz frame task, R5F_STATUS receiver, USB console, WS2812 mode LED, NVS calibration |
+| `logic/` | pure C, no ESP-IDF: `joy_frame.c` (frame codec + parser, CRC-16/CCITT-FALSE), `joy_core.c` (zero, plausibility, matrix, shaping, the button, calibration fit), `joy_config.h` (all thresholds) |
+| `test/` | host tests of `logic/` with ASan/UBSan: `make -C test test`; `one_button.txt`: the rule of the button, case by case |
+| `main/` | ESP-IDF app: HX711 reader (1 ms poll, both chips clocked together), 100 Hz frame task, R5F_STATUS receiver, USB console, WS2812 LED, NVS calibration |
 
 ## Build and flash
 
@@ -43,13 +43,30 @@ idf.py -p /dev/ttyACM0 flash monitor     # USB of the ESP32-C3 (data-only cable 
 make -C test test                        # host tests, no hardware
 make -C test test JOY_RECEIVER=<ardupilot> # also stick and receiver together: a checkout of the ArduPilot fork
                                          # it also compares both copies of joy_frame.{c,h}
+make -C test test JOY_COCKPIT=<folder>   # also the same list of cases through the cockpit's joystick.py
 ```
+
+## The one button (CH-REQ-11)
+
+| The hand | The chair |
+|---|---|
+| button and push | a person drives: ahead, back (at most 30 %), turning; right is right, in reverse too |
+| ... for 2 s ahead, then both let go within 0.35 s | goes on by itself |
+| ... let go earlier, or after back | stops |
+| the button alone | stops |
+| button and push while it goes by itself | the person takes over |
+| the stick alone | nothing at rest; while it goes by itself a wish for Linux: left and right the way, ahead and back the speed |
+
+The stick decides none of this. It reports button, push and faults, with the button open too; the rule is in the receiver
+(`joy_arb.c` of the ArduPilot fork), which also has the button's own line. The button is wired where the grip switch was
+(GPIO3 and the receiver's enable line). A stick with the frame v1 is not understood by this receiver, and the other way
+round: update both.
 
 ## Safety behaviour (what the tests cover)
 
-* throttle = steering = 0 unless: calibration present, zero captured, grip held, no fault, both
-  HX711 fresh (sample within 30 ms). The R5F additionally checks the hard-wired grip line.
-* Faults latch until the grip is released AND a new zero is captured (1 s of stable, unloaded
+* ahead = right = 0 unless: calibration present, zero captured, no fault, both
+  HX711 fresh (sample within 30 ms). The receiver drives by them only with the button pressed, by the frame and by its line.
+* Faults latch until the button is open AND a new zero is captured (1 s of stable, unloaded
   readings within 10 % FS of the factory zero): saturation (open bridge / burn-out resistor),
   corrupt samples (jumps of > 5 N up and back within 2 samples, 3 in a row or more than 1 in 30), a frozen value (40 identical samples),
   a stale channel, zero out of range, no calibration. A calibration that is not usable (a
@@ -76,27 +93,17 @@ make -C test test JOY_RECEIVER=<ardupilot> # also stick and receiver together: a
 * A **false fault** is possible with a very steady hand (0.02 N) after an abrupt push that only one cell sees, and
   with strong vibration at 25 to 30 Hz (3 to 5 N: one in 10 to 40 min of driving, at 30 Hz up to 7 a minute if the
   converter settles in one sample). Not tuned further: that needs the recordings listed below.
-* **GRIP is the contact, nothing else**, in the next frame: a hand on the stick must stop self-driving, however it pushes.
-  The flag NOT_NEUTRAL (bit 7) is set from then on until the force has been neutral (< 1.5 N) for 320 ms, and all forces in
-  the frame are 0 while it is set. The receiver may drive only once it is clear: zero output alone is no proof, pulling
-  back in FORWARD gives it too. A receiver that does not know the bit gets no force either, but it may leave HOLD and
-  release its parking brake: update the receiver before the stick.
-* **The end of NOT_NEUTRAL is no proof of a neutral hand** when a cell is dead or the zero is wrong. It ends under a steady push of 8 N if
-  one cell is dead and the push is across the other one (2 of 36 directions), if both have been dead at raw 0 since before the grip
-  (every direction: with calibrated zeros within 0.5 N of raw 0 such a stick even arms), and under 2 N if the zero was taken or
-  tracked under a load. The output is 0 as long as nothing changes, but the receiver becomes active and may release the parking brake, and
-  when the contact comes back the chair may drive. Waiting longer does not help. After a restart of the ESP32 with the grip closed
-  the bit stays set until a release.
+* **BUTTON is the contact, nothing else**, in the next frame, whatever the force or the fault: it may mean stop. It opens
+  after 20 ms, so a bounce is no letting go; the receiver's line stops at once.
+* A dead cell or a wrong zero can show a push that is not there, or hide one. The button alone then may drive instead of
+  stop: see the limits above.
 * A stick somebody leans on very steadily while it takes its zero (within 0.1 N for 1 s) is accepted with a wrong
   zero, up to 10 % of full scale per cell. On a shaking chair (from about 0.05 N at 10 Hz) it may not re-arm. Averaging
   instead of the peak-to-peak limit would arm there, but in simulation it also accepts a leaning hand in 73 to 100 %
   of the cases where the limit refuses it, so it is not used.
-* Slow zero tracking (tau 10 s) only while the grip is released and the residual force is
+* Slow zero tracking (tau 10 s) only while the button is open and the residual force is
   below 0.5 N, and never more than 1 N from the captured zero: a load that was tracked and then
   goes away leaves less than the deadband.
-* Mode button: debounced; a press is accepted only after 300 ms with the stick neutral
-  (< 1.5 N), otherwise refused (LED flashes white, MODE_REJECTED flag). BACK / PIVOT fall back
-  to FORWARD after 10 s neutral. BACK limits reverse to 30 %; PIVOT forces throttle 0.
 * Task watchdog (1 s, panic + reboot) on the HX711 and frame tasks; the USB text copy runs in
   its own low-priority task so a stalled USB host can never delay a frame.
 
@@ -118,7 +125,7 @@ status                   current frame fields, faults, last R5F status
 log on | off             every raw sample (80 per second) as CSV
 stream on [div] | off    text copy of every div-th frame
 raw                      mean raw counts of the last second
-cal begin                stick unloaded, grip released: record the zero
+cal begin                stick unloaded, button open: record the zero
 cal add <deg> <grams>    hang a weight pulling towards <deg> (0 = forward, 90 = right)
 cal fit                  least-squares matrix, needs >= 4 directions around the stick (use 8: every 45 deg)
 cal save | show | clear  store in NVS / print / erase (erase disarms)
@@ -127,8 +134,7 @@ cal save | show | clear  store in NVS / print / erase (erase disarms)
 Calibration procedure: clamp the chair or the stick, `cal begin`, then for each of 8 directions
 (0, 45, ..., 315 deg) hang a known weight (e.g. 1000 g) on a string over a pulley so it pulls
 the grip horizontally in that direction, wait a second until it hangs still and type
-`cal add <deg> 1000`; `cal fit`, `cal save`, release the grip: the LED turns from red to the mode
-colour. A point is refused if the reading is not steady or the weight is below 153 g or above
+`cal add <deg> 1000`; `cal fit`, `cal save`, let the button go: the LED turns from red to white. A point is refused if the reading is not steady or the weight is below 153 g or above
 2.4 kg; the fit is refused if the directions leave a gap above 120 deg or a point misses it by more
 than 15 % of the largest force; then every point is listed with its miss, and the one without which the
 others agree is marked (with only 4 directions more than one can be marked).
@@ -145,7 +151,7 @@ mirror image; so is every direction turned by the same angle.
 ## What to record on the bench
 
 The thresholds need these recordings. No tool is needed besides the console: save its output, type `log on`, do one
-thing, type `log off`. A line is `R,ms,A,B,grip,fault,throttle,steering,dropped`; `dropped` must stay 0. Before
+thing, type `log off`. A line is `R,ms,A,B,button,fault,ahead,right,dropped`; `dropped` must stay 0. Before
 calibration the log works too.
 
 1. **First of all, before anyone relies on the raw 0 rule:** with the burn-out resistors fitted and the stick at rest, open one supply
@@ -162,7 +168,7 @@ calibration the log works too.
 6. A weight of 1 kg cut loose, 5 times: how many samples a step takes (`JOY_LOSS_SPAN`, `JOY_NOISE_JUMP_N`).
 7. At least three people, 5 min each, **wheels off the ground**: calm, brisk, turning, pulling back; pushing as steadily as
    they can for 10 s in each of 8 directions; abrupt pushes and releases in each direction.
-8. The same with the forearm resting on the armrest, and leaning on the stick without gripping, for 10 s.
+8. The same with the forearm resting on the armrest, and leaning on the stick without the button, for 10 s.
 9. The empty chair pushed by hand over a door sill, paving and gravel, with nobody touching the stick, then with a hand on it.
 10. The motors running with the wheels off the ground, hand off: pickup and vibration.
 
@@ -170,7 +176,6 @@ From these: false faults per hour, output cuts per minute, and `JOY_ZERO_STABLE_
 
 ## LED
 
-FORWARD green, BACK amber, PIVOT blue; dim while the hand is off the grip; red blinking =
-fault or not calibrated; dim white = zeroing; white flashing = mode change refused;
-magenta blinking = the chair is stopped from outside (e-stop, ELRS / GCS / Linux HOLD: release,
-neutral, re-grip); mode colour blinking while gripped = the R5F waits for 300 ms of neutral.
+Red blinking = fault or not calibrated. Dim amber = no word from the receiver. Green = a person drives; green and blue in
+turn = let both go now and the chair goes on by itself; blue = it goes by itself; dim white = it stands, or takes its zero;
+magenta blinking = stopped from outside (e-stop, radio, Linux): let go, then button and push.

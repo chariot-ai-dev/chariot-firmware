@@ -3,8 +3,9 @@
 #ifndef BOARD_H
 #define BOARD_H
 #define PIN_LED        0   /* WS2812 data */
-#define PIN_BUTTON     1   /* mode button to GND, internal pull-up */
-#define PIN_GRIP       3   /* grip enable sense through 10 k, internal pull-down: high = gripped */
+                           /* GPIO1 was the mode button: free */
+#define PIN_BUTTON     3   /* the one button on top of the stick, where the grip switch was: the contact also closes the
+                            * receiver's own line. Through 10 k, internal pull-down: high = pressed */
 #define PIN_HX_SCK     4   /* shared SCK of both HX711 */
 #define PIN_HX_A_DT    5   /* DOUT cell A */
 #define PIN_HX_B_DT    10  /* DOUT cell B */

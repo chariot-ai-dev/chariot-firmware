@@ -32,7 +32,7 @@ static joy_cal_t true_cal(void)
     return cal;
 }
 
-typedef struct { joy_core_t c; uint32_t t; double next_sample; double fx, fy, shift; bool grip, btn;
+typedef struct { joy_core_t c; uint32_t t; double next_sample; double fx, fy, shift; bool button;
                  bool stop_a; int32_t force_raw_a; bool use_force_raw_a; bool noise_a; int flip;
                  uint32_t t0; /* added to every time the core sees */ } sim_t;
 
@@ -57,25 +57,19 @@ static joy_out_t sim_run(sim_t *s, uint32_t ms)
             joy_core_sample(&s->c, 1, cell_raw(1, s->fx, s->fy, s->shift), s->t0 + ts);
             s->next_sample += 12.5;
         }
-        joy_core_step(&s->c, s->t0 + s->t, s->grip, s->btn, &o);
+        joy_core_step(&s->c, s->t0 + s->t, s->button, &o);
     }
     return o;
 }
 
 static void arm(sim_t *s)
 {
-    s->grip = false; s->fx = s->fy = 0;
+    s->button = false; s->fx = s->fy = 0;
     sim_run(s, 1500);
 }
 
-/* close the grip and leave the stick alone until it counts as neutral */
-static void take(sim_t *s)
-{
-    double x = s->fx, y = s->fy;
-    s->grip = true; s->fx = s->fy = 0;
-    sim_run(s, 350);
-    s->fx = x; s->fy = y;
-}
+/* press the button; the push is there before it or comes after it, all the same */
+static void take(sim_t *s) { s->button = true; sim_run(s, 50); }
 
 static void no_calibration_never_drives(void)
 {
@@ -85,7 +79,7 @@ static void no_calibration_never_drives(void)
     CHECK(!(o.flags & JOY_F_ARMED));
     take(&s); s.fx = 10;
     o = sim_run(&s, 200);
-    CHECK(o.throttle == 0 && o.steering == 0);
+    CHECK(o.ahead == 0 && o.right == 0);
 }
 
 static void boot_arms_after_stable_zero(void)
@@ -109,41 +103,39 @@ static void force_through_the_matrix_at_any_angle(void)
         joy_out_t o = sim_run(&s, 100);
         CHECK_NEAR(o.fx, 4.0, 0.01);
         CHECK_NEAR(o.fy, 3.0, 0.01);
-        CHECK(o.throttle > 0);
-        CHECK(o.steering > 0);
+        CHECK(o.ahead > 0);
+        CHECK(o.right > 0);
     }
     ANG[1] = 60;
 }
 
-static void grip_released_means_zero_output(void)
+static void the_stick_alone_is_reported_without_the_button(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
-    s.grip = false; s.fx = 12;
+    s.fx = 12;
     joy_out_t o = sim_run(&s, 200);
-    CHECK(o.throttle == 0 && o.steering == 0);
-    CHECK(!(o.flags & JOY_F_GRIP));
+    CHECK(o.ahead > 0.5f && !(o.flags & JOY_F_BUTTON));       /* a wish; the receiver never drives by it (pair.c) */
+    s.fx = -12; o = sim_run(&s, 200);
+    CHECK(o.ahead < -0.5f);                                   /* a pull is a whole pull: slower is a wish, too */
 }
 
 static void deadband_and_shaping(void)
 {
-    float t, st;
-    joy_shape(1.0f, 0.5f, JOY_MODE_FORWARD, &t, &st);
-    CHECK(t == 0 && st == 0);                             /* inside 1.5 N */
-    joy_shape(100.0f, 0.0f, JOY_MODE_FORWARD, &t, &st);
-    CHECK_NEAR(t, 1.0, 1e-6); CHECK_NEAR(st, 0, 1e-6);   /* clamped */
-    joy_shape(0.0f, -100.0f, JOY_MODE_FORWARD, &t, &st);
-    CHECK_NEAR(st, -1.0, 1e-6);
-    joy_shape(-10.0f, 0.0f, JOY_MODE_FORWARD, &t, &st);
-    CHECK(t == 0);                                        /* no reverse in FORWARD */
-    joy_shape(-100.0f, 0.0f, JOY_MODE_BACK, &t, &st);
-    CHECK_NEAR(t, -JOY_BACK_MAX, 1e-6);                   /* capped reverse */
-    joy_shape(100.0f, 0.0f, JOY_MODE_BACK, &t, &st);
-    CHECK(t == 0);
-    joy_shape(10.0f, 10.0f, JOY_MODE_PIVOT, &t, &st);
-    CHECK(t == 0 && st > 0);
-    /* monotonic in force */
-    float prev = -1;
-    for (int i = 0; i <= 40; i++) { joy_shape(i * 0.5f, 0, JOY_MODE_FORWARD, &t, &st); CHECK(t >= prev); prev = t; }
+    float a, r;
+    joy_shape(1.0f, 0.5f, &a, &r);
+    CHECK(a == 0 && r == 0);                              /* inside 1.5 N */
+    joy_shape(100.0f, 0.0f, &a, &r);
+    CHECK_NEAR(a, 1.0, 1e-6); CHECK_NEAR(r, 0, 1e-6);     /* clamped */
+    joy_shape(0.0f, -100.0f, &a, &r);
+    CHECK_NEAR(r, -1.0, 1e-6);
+    joy_shape(-100.0f, 0.0f, &a, &r);
+    CHECK_NEAR(a, -1.0, 1e-6);
+    for (int k = -1; k <= 1; k += 2) {                    /* to the right is to the right, ahead and back */
+        joy_shape(k * 10.0f, 10.0f, &a, &r);
+        CHECK(a * k > 0 && r > 0);
+    }
+    float prev = -1;                                      /* monotonic in force */
+    for (int i = 0; i <= 40; i++) { joy_shape(i * 0.5f, 0, &a, &r); CHECK(a >= prev); prev = a; }
 }
 
 static void saturation_faults_and_latches(void)
@@ -154,12 +146,12 @@ static void saturation_faults_and_latches(void)
     joy_out_t o = sim_run(&s, 50);
     CHECK(o.fault == JOY_FAULT_SAT_A);
     CHECK(o.flags & JOY_F_FAULT);
-    CHECK(o.throttle == 0 && o.steering == 0);
-    s.use_force_raw_a = false;                                /* wire back, grip still held */
+    CHECK(o.ahead == 0 && o.right == 0);
+    s.use_force_raw_a = false;                                /* wire back, button still held */
     o = sim_run(&s, 2000);
-    CHECK(o.fault == JOY_FAULT_SAT_A);                        /* latched: no re-arm while gripped */
-    CHECK(o.throttle == 0);
-    s.grip = false; s.fx = 0;
+    CHECK(o.fault == JOY_FAULT_SAT_A);                        /* latched: no re-arm while it is held */
+    CHECK(o.ahead == 0);
+    s.button = false; s.fx = 0;
     o = sim_run(&s, 1500);
     CHECK(o.flags & JOY_F_ARMED);                             /* released + stable -> re-armed */
     CHECK(o.fault == JOY_FAULT_NONE);
@@ -173,7 +165,7 @@ static void stale_channel_faults(void)
     joy_out_t o = sim_run(&s, 30);
     o = sim_run(&s, 20);
     CHECK(o.fault == JOY_FAULT_STALE_A);
-    CHECK(o.throttle == 0);
+    CHECK(o.ahead == 0);
 }
 
 static void noise_jumps_fault(void)
@@ -183,7 +175,7 @@ static void noise_jumps_fault(void)
     s.noise_a = true;                                         /* signal wire open, not saturated */
     joy_out_t o = sim_run(&s, 60);
     CHECK(o.fault == JOY_FAULT_NOISE_A);
-    CHECK(o.throttle == 0);
+    CHECK(o.ahead == 0);
 }
 
 static void frozen_value_faults(void)
@@ -193,7 +185,7 @@ static void frozen_value_faults(void)
     s.use_force_raw_a = true; s.force_raw_a = 0;              /* DOUT stuck low: reads 0 forever */
     joy_out_t o = sim_run(&s, 700);
     CHECK(o.fault == JOY_FAULT_NOISE_A);
-    CHECK(o.throttle == 0);
+    CHECK(o.ahead == 0);
 }
 
 static void zero_out_of_range_refuses_to_arm(void)
@@ -215,53 +207,14 @@ static void slow_drift_is_tracked_while_released(void)
     CHECK_NEAR(o.mag, 0, 0.05);
 }
 
-static void press(sim_t *s, joy_out_t *o)
-{
-    s->btn = true; *o = sim_run(s, 60); s->btn = false; *o = sim_run(s, 60);
-}
-
-static void mode_needs_neutral(void)
+static void the_button_closes_at_once_and_a_bounce_does_not_open_it(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
-    joy_out_t o;
-    take(&s); s.fx = 8;
-    press(&s, &o);
-    CHECK(o.mode == JOY_MODE_FORWARD);                        /* refused under force */
-    CHECK(o.flags & JOY_F_MODE_REJECTED);
-    s.fx = 0; sim_run(&s, 400);
-    press(&s, &o);
-    CHECK(o.mode == JOY_MODE_BACK);
-    s.fx = -15; o = sim_run(&s, 100);
-    CHECK(o.throttle < 0 && o.throttle >= -JOY_BACK_MAX - 1e-6);
-    s.fx = 0; sim_run(&s, 400);
-    press(&s, &o);
-    CHECK(o.mode == JOY_MODE_PIVOT);
-    s.fx = 8; s.fy = 8; o = sim_run(&s, 100);
-    CHECK(o.throttle == 0 && o.steering > 0);
-    s.fx = 0; s.fy = 0; sim_run(&s, 400);
-    press(&s, &o);
-    CHECK(o.mode == JOY_MODE_FORWARD);
-}
-
-static void mode_returns_to_forward(void)
-{
-    sim_t s; sim_init(&s, true); arm(&s);
-    joy_out_t o;
-    sim_run(&s, 400);
-    press(&s, &o);
-    CHECK(o.mode == JOY_MODE_BACK);
-    o = sim_run(&s, JOY_MODE_RETURN_MS + 200);
-    CHECK(o.mode == JOY_MODE_FORWARD);
-}
-
-static void button_bounce_is_one_press(void)
-{
-    sim_t s; sim_init(&s, true); arm(&s);
-    joy_out_t o;
-    sim_run(&s, 400);
-    for (int i = 0; i < 3; i++) { s.btn = !s.btn; o = sim_run(&s, 10); }  /* chatter shorter than debounce */
-    s.btn = true; o = sim_run(&s, 100); s.btn = false; o = sim_run(&s, 100);
-    CHECK(o.mode == JOY_MODE_BACK);
+    s.button = true;
+    CHECK(sim_run(&s, 10).flags & JOY_F_BUTTON);              /* in the very next frame: it may mean stop */
+    for (int i = 0; i < 20; i++) { s.button = !s.button; CHECK(sim_run(&s, 10).flags & JOY_F_BUTTON); }
+    s.button = false;
+    CHECK(!(sim_run(&s, 10 * JOY_BUTTON_OPEN).flags & JOY_F_BUTTON));
 }
 
 static void calibration_fit_recovers_matrix(void)
@@ -312,7 +265,7 @@ static void non_finite_calibration_never_arms(void)
             o = sim_run(&s, 200);
             CHECK(o.fault == JOY_FAULT_NO_CAL);
             CHECK(!(o.flags & JOY_F_ARMED));
-            CHECK(o.throttle == 0 && o.steering == 0);
+            CHECK(o.ahead == 0 && o.right == 0);
         }
 }
 
@@ -325,13 +278,13 @@ static void non_finite_calibration_disarms_and_a_good_one_recovers(void)
     joy_core_set_cal(&s.c, &bad);
     joy_out_t o = sim_run(&s, 10);
     CHECK(o.fault == JOY_FAULT_NO_CAL);
-    CHECK(o.throttle == 0 && o.steering == 0);
+    CHECK(o.ahead == 0 && o.right == 0);
     joy_core_set_cal(&s.c, &good);
     arm(&s);
     take(&s); s.fx = 5;
     o = sim_run(&s, 100);
     CHECK(o.fault == JOY_FAULT_NONE);
-    CHECK(o.throttle > 0);
+    CHECK(o.ahead > 0);
 }
 
 static void non_finite_force_faults(void)
@@ -340,19 +293,19 @@ static void non_finite_force_faults(void)
         sim_t s; sim_init(&s, true); arm(&s);
         take(&s); s.fx = 5; s.fy = 5;
         joy_out_t o = sim_run(&s, 100);
-        CHECK(o.throttle > 0 && o.steering > 0);
+        CHECK(o.ahead > 0 && o.right > 0);
         float good = s.c.zero[0];
         if (k < 3) s.c.zero[0] = BAD[k];
         else s.c.cal.m[0][0] = 1e20f;                         /* finite force, |F| overflows */
-        joy_core_step(&s.c, s.t, true, false, &o);
+        joy_core_step(&s.c, s.t, true, &o);
         CHECK(o.fault == JOY_FAULT_NO_CAL);
         CHECK((o.flags & JOY_F_FAULT) && !(o.flags & JOY_F_ARMED));
-        CHECK(o.throttle == 0 && o.steering == 0);
+        CHECK(o.ahead == 0 && o.right == 0);
         CHECK(o.fx == 0 && o.fy == 0 && o.mag == 0);
-        s.c.zero[0] = good; s.c.cal = true_cal();             /* latched: no re-arm while gripped */
+        s.c.zero[0] = good; s.c.cal = true_cal();             /* latched: no re-arm while it is held */
         o = sim_run(&s, 2000);
         CHECK(o.fault == JOY_FAULT_NO_CAL);
-        CHECK(o.throttle == 0 && o.steering == 0);
+        CHECK(o.ahead == 0 && o.right == 0);
     }
 }
 
@@ -393,9 +346,9 @@ static joy_out_t step_with_lead(uint32_t t0, uint32_t lead)
     sim_t s; sim_init(&s, true); s.t0 = t0; arm(&s);
     take(&s); s.fx = 6;
     joy_out_t o = sim_run(&s, 100);
-    CHECK(o.throttle > 0);
+    CHECK(o.ahead > 0);
     for (int ch = 0; ch < 2; ch++) joy_core_sample(&s.c, ch, cell_raw(ch, 6, 0, 0), t0 + s.t + lead);
-    joy_core_step(&s.c, t0 + s.t, true, false, &o);
+    joy_core_step(&s.c, t0 + s.t, true, &o);
     return o;
 }
 
@@ -408,7 +361,7 @@ static void sample_just_ahead_of_the_step_is_fresh(void)
             joy_out_t o = step_with_lead(t0s[j], leads[i]);
             CHECK(o.fault == JOY_FAULT_NONE);
             CHECK(o.flags & JOY_F_ARMED);
-            CHECK(o.throttle > 0);
+            CHECK(o.ahead > 0);
             CHECK(o.age_ms == 0);
         }
 }
@@ -420,7 +373,7 @@ static void sample_far_ahead_of_the_step_faults(void)
         joy_out_t o = step_with_lead(0, leads[i]);
         CHECK(o.fault == JOY_FAULT_STALE_A);
         CHECK(!(o.flags & JOY_F_ARMED));
-        CHECK(o.throttle == 0 && o.steering == 0);
+        CHECK(o.ahead == 0 && o.right == 0);
     }
 }
 
@@ -431,34 +384,15 @@ static void old_sample_faults_after_30_ms_across_the_wrap(void)
         take(&s);
         joy_out_t o;
         for (uint32_t age = 1; age <= JOY_STALE_MS; age++) {
-            joy_core_step(&s.c, s.t0 + s.t + age, true, false, &o);
+            joy_core_step(&s.c, s.t0 + s.t + age, true, &o);
             CHECK(o.fault == JOY_FAULT_NONE);
             CHECK(o.age_ms == age);
         }
-        joy_core_step(&s.c, s.t0 + s.t + JOY_STALE_MS + 1, true, false, &o);
+        joy_core_step(&s.c, s.t0 + s.t + JOY_STALE_MS + 1, true, &o);
         CHECK(o.fault == JOY_FAULT_STALE_A);
         CHECK(!(o.flags & JOY_F_ARMED));
-        CHECK(o.throttle == 0 && o.steering == 0);
+        CHECK(o.ahead == 0 && o.right == 0);
         CHECK(o.age_ms == JOY_STALE_MS + 1);
-    }
-}
-
-static void mode_rejected_ends_after_a_second_at_any_uptime(void)
-{
-    const uint32_t t0s[] = { 0, 0x7FFFF000u, 0x80000000u, 0xC0000000u, 0u - 3000u };
-    for (int i = 0; i < 5; i++) {
-        sim_t s; sim_init(&s, true); s.t0 = t0s[i]; arm(&s);
-        joy_out_t o = sim_run(&s, 100);
-        CHECK(!(o.flags & JOY_F_MODE_REJECTED));              /* nothing was refused yet */
-        take(&s); s.fx = 8;
-        press(&s, &o);
-        CHECK(o.flags & JOY_F_MODE_REJECTED);
-        o = sim_run(&s, JOY_MODE_REJECT_MS);
-        CHECK(!(o.flags & JOY_F_MODE_REJECTED));
-        s.t0 += 0x80000000u;                                  /* 24.8 days later */
-        for (int ch = 0; ch < 2; ch++) joy_core_sample(&s.c, ch, cell_raw(ch, 8, 0, 0), s.t0 + s.t);
-        joy_core_step(&s.c, s.t0 + s.t, true, false, &o);
-        CHECK(!(o.flags & JOY_F_MODE_REJECTED));
     }
 }
 
@@ -487,11 +421,11 @@ static void rearming_after_a_fault_needs_a_new_second_of_data(void)
         sim_t s; sim_init(&s, true); arm(&s);
         joy_out_t o;
         if (k == 0) {                                         /* 200 ms without samples */
-            s.t += 200; joy_core_step(&s.c, s.t, false, false, &o);
+            s.t += 200; joy_core_step(&s.c, s.t, false, &o);
             CHECK(o.fault == JOY_FAULT_STALE_A);
             s.next_sample = s.t + 2.5;
         } else {                                              /* one saturated sample */
-            joy_core_sample(&s.c, 0, 8388607, s.t); joy_core_step(&s.c, s.t, false, false, &o);
+            joy_core_sample(&s.c, 0, 8388607, s.t); joy_core_step(&s.c, s.t, false, &o);
             CHECK(o.fault == JOY_FAULT_SAT_A);
         }
         o = sim_run(&s, 950);
@@ -511,8 +445,8 @@ static void zero_tracking_has_a_total_bound(void)
         s.fx = s.fy = 0;                                      /* the load goes, no hand force */
         joy_out_t o = sim_run(&s, 200);
         CHECK(o.mag <= JOY_TRACK_TOTAL_N + 0.05);
-        CHECK(o.throttle == 0 && o.steering == 0);
-        s.grip = false; sim_run(&s, 100);
+        CHECK(o.ahead == 0 && o.right == 0);
+        s.button = false; sim_run(&s, 100);
         s.fx = -0.4 * ux; s.fy = -0.4 * uy;                   /* near the bound it can still track back */
         o = sim_run(&s, 60000);
         CHECK(o.fault == JOY_FAULT_NONE);
@@ -722,9 +656,9 @@ static void real_run(real_t *r, int ms)
             r->n++;
         }
         if (r->ms % 10 == 0) {
-            joy_core_step(&r->s.c, (uint32_t)r->ms, r->s.grip, false, &r->o);
+            joy_core_step(&r->s.c, (uint32_t)r->ms, r->s.button, &r->o);
             if (r->o.fault != JOY_FAULT_NONE) r->faults++;
-            int m = (int)lround(1000 * fmax(fabs(r->o.throttle), fabs(r->o.steering)));
+            int m = (int)lround(1000 * fmax(fabs(r->o.ahead), fabs(r->o.right)));
             if (m > r->max_out) r->max_out = m;
         }
     }
@@ -741,8 +675,8 @@ static void real_arm(real_t *r)
 {
     real_run(r, 1500);
     CHECK(r->o.flags & JOY_F_ARMED);
-    r->s.grip = true;
-    real_run(r, 350);                 /* neutral with the grip closed */
+    r->s.button = true;
+    real_run(r, 350);                 /* the button pressed, the stick at rest */
 }
 
 /* fast pushes, quick releases and full-force jabs to the end stops, in every direction */
@@ -764,7 +698,7 @@ static void normal_use_does_not_fault(void)
                     if (use[u].hold >= 300) CHECK(r.o.mag > 0.8 * use[u].f);
                     real_push(&r, 0, 0, use[u].fall); real_run(&r, (int)use[u].fall + 300);
                     bad += r.faults > 0;
-                    CHECK(r.o.throttle == 0 && r.o.steering == 0);
+                    CHECK(r.o.ahead == 0 && r.o.right == 0);
                 }
             }
     CHECK(bad == 0);
@@ -791,9 +725,9 @@ static void isolated_corrupt_samples_never_drive(void)
 static double output_error(const real_t *r)
 {
     float t, st;
-    joy_shape((float)r->fx, (float)r->fy, r->o.mode, &t, &st);
-    double a = r->o.throttle * t < 0 ? fabs(r->o.throttle) : fabs(r->o.throttle) - fabs(t);
-    double b = r->o.steering * st < 0 ? fabs(r->o.steering) : fabs(r->o.steering) - fabs(st);
+    joy_shape((float)r->fx, (float)r->fy, &t, &st);
+    double a = r->o.ahead * t < 0 ? fabs(r->o.ahead) : fabs(r->o.ahead) - fabs(t);
+    double b = r->o.right * st < 0 ? fabs(r->o.right) : fabs(r->o.right) - fabs(st);
     return fmax(0, fmax(a, b));
 }
 
@@ -877,13 +811,13 @@ static void stuck_low_under_load_stops(void)
 {
     sim_t s; sim_init(&s, true); arm(&s);
     take(&s); s.fx = 8; joy_out_t o = sim_run(&s, 500);
-    float before = o.throttle;
+    float before = o.ahead;
     s.use_force_raw_a = true; s.force_raw_a = 0;              /* DOUT stuck low */
     for (int i = 0; i < 100; i++) {
         o = sim_run(&s, 10);
-        if (o.throttle != 0 || o.steering != 0) {             /* held for a moment, then zero */
+        if (o.ahead != 0 || o.right != 0) {             /* held for a moment, then zero */
             CHECK(i < 16);
-            CHECK_NEAR(o.throttle, before, 0.05); CHECK_NEAR(o.steering, 0, 0.1);
+            CHECK_NEAR(o.ahead, before, 0.05); CHECK_NEAR(o.right, 0, 0.1);
         }
     }
     CHECK(o.fault == JOY_FAULT_NOISE_A);
@@ -915,11 +849,11 @@ static ride_t ride(int minutes, double fmin, double fmax, double dir, double spr
                 real_run(&r, 1);
             }
             float st, sr;
-            joy_shape(r.o.fx, r.o.fy, r.o.mode, &st, &sr);
-            bool zero = r.o.throttle == 0 && r.o.steering == 0;
+            joy_shape(r.o.fx, r.o.fy, &st, &sr);
+            bool zero = r.o.ahead == 0 && r.o.right == 0;
             off = zero && fabsf(st) + fabsf(sr) > 0.08f;
             n.cuts += off && !cut; cut = off;
-            n.lag += !zero && hypot(st - r.o.throttle, sr - r.o.steering) > 0.1;
+            n.lag += !zero && hypot(st - r.o.ahead, sr - r.o.right) > 0.1;
         }
         n.faults += r.o.fault != JOY_FAULT_NONE;
     }
@@ -959,7 +893,7 @@ static void isolated_corrupt_samples_do_not_disturb_a_push(void)
         for (int i = 0; i < 1000; i++) {
             real_run(&r, 10);
             CHECK(r.o.fault == JOY_FAULT_NONE);
-            CHECK_NEAR(r.o.throttle, 0.371, 0.1); CHECK_NEAR(r.o.steering, 0, 0.1);
+            CHECK_NEAR(r.o.ahead, 0.371, 0.1); CHECK_NEAR(r.o.right, 0, 0.1);
         }
     }
 }
@@ -1018,27 +952,27 @@ static void both_cells_lost_faults(void)
 {
     static const double zs[][2] = { { 2, -2 }, { -2, 2 }, { 1, -1 }, { 1.5, 1.5 }, { -0.8, 0 } };
     for (int z = 0; z < 5; z++)
-        for (int idle = 0; idle < 3; idle++) {                /* pushing, gripped at rest, not gripped */
+        for (int idle = 0; idle < 3; idle++) {                /* pushing, held at rest, not held */
             real_t r; real_init(&r, (uint32_t)(z + 1)); real_zero_shift(&r, zs[z][0] , zs[z][1]);
             for (int ch = 0; ch < 2; ch++) { r.zs[ch] -= Z0[ch]; r.s.c.cal.zero0[ch] -= (float)Z0[ch]; }
             real_arm(&r);
             if (idle < 2) real_push(&r, idle ? 0 : 8, 30, 200);
-            if (idle == 2) r.s.grip = false;
+            if (idle == 2) r.s.button = false;
             real_run(&r, 1000);
             CHECK(r.o.flags & JOY_F_ARMED);
             r.lost = 3; r.lost_raw = 0; r.tx = r.ty = 0; r.rate = 1e9;   /* and the hand lets go */
             real_run(&r, 300);
             CHECK(r.o.fault == JOY_FAULT_NOISE_A);
             real_run(&r, 500); CHECK(r.max_out == 0);
-            r.lost = 0; r.tx = 8; real_run(&r, 1500);         /* contact is back, still gripped */
+            r.lost = 0; r.tx = 8; real_run(&r, 1500);         /* contact is back, still held */
             CHECK(r.max_out == 0 || idle == 2);
             if (idle == 2) continue;
             r.tx = 0; real_run(&r, 1500); CHECK(!(r.o.flags & JOY_F_ARMED));
-            r.s.grip = false; real_run(&r, 1500); CHECK(r.o.flags & JOY_F_ARMED);
+            r.s.button = false; real_run(&r, 1500); CHECK(r.o.flags & JOY_F_ARMED);
         }
 }
 
-static void supply_dropout_needs_a_new_grip(void)            /* zeros close to raw 0, as calibrated: 0.12 and -0.08 N */
+static void supply_dropout_needs_a_new_press(void)            /* zeros close to raw 0, as calibrated: 0.12 and -0.08 N */
 {
     for (int gap = 300; gap <= 1500; gap += 100) {
         real_t r; real_init(&r, (uint32_t)gap); real_arm(&r);
@@ -1047,7 +981,7 @@ static void supply_dropout_needs_a_new_grip(void)            /* zeros close to r
         real_run(&r, 1500); CHECK(r.max_out == 0);
         CHECK(r.o.fault == JOY_FAULT_NOISE_A);
     }
-    for (int k = 0; k < 20; k++) {                            /* but resting on the grip is no dropout */
+    for (int k = 0; k < 20; k++) {                            /* but resting on the stick is no dropout */
         real_t r; real_init(&r, (uint32_t)k + 1);
         if (k >= 10) real_zero_shift(&r, -Z0[0] / K_COUNTS_PER_N, -Z0[1] / K_COUNTS_PER_N);   /* zeros at raw 0 */
         real_arm(&r); r.base = k >= 15 ? 0 : 0.03;
@@ -1059,7 +993,7 @@ static void dead_inputs_do_not_arm(void)
 {
     for (int lost = 1; lost <= 3; lost++) {
         real_t r; real_init(&r, 1); real_zero_shift(&r, 0.9, -0.9);
-        r.lost = lost; r.s.grip = false; real_run(&r, 3000);
+        r.lost = lost; r.s.button = false; real_run(&r, 3000);
         CHECK(!(r.o.flags & JOY_F_ARMED));
         CHECK(r.o.fault == JOY_FAULT_ZERO_RANGE);
         r.lost = 0; real_run(&r, 1500);
@@ -1126,36 +1060,20 @@ static void bad_calibration_point_is_named(void)
     }
 }
 
-/* GRIP is the contact and nothing else; NOT_NEUTRAL stays set until the force itself was neutral for a while */
-static void gripping_while_pushing_is_not_neutral(void)
+/* BUTTON is the contact and nothing else: in the very next frame, whatever the force, the fault or the calibration */
+static void the_button_is_reported_whatever_else_is_true(void)
 {
-    for (int mode = 0; mode < 3; mode++)
-        for (int deg = 0; deg < 360; deg += 20)
-            for (int late = 0; late <= 250; late += 125) {    /* the push comes this long after the grip, 0 = before it */
-                real_t r; real_init(&r, (uint32_t)(deg + late + 1)); r.s.grip = false;
-                real_run(&r, 1500); r.s.c.mode = (uint8_t)mode;
-                CHECK((r.o.flags & (JOY_F_ARMED | JOY_F_NOT_NEUTRAL)) == JOY_F_ARMED);
-                if (!late) { real_push(&r, 5, deg, 100); real_run(&r, 200); CHECK(!(r.o.flags & JOY_F_GRIP)); }
-                r.s.grip = true; real_run(&r, 10);            /* seen in the very next frame, whatever the force */
-                CHECK(r.o.flags & JOY_F_GRIP); CHECK(r.o.flags & JOY_F_NOT_NEUTRAL);
-                real_run(&r, late); real_push(&r, 5, deg, 10);
-                for (int t = 0; t < 3000; t += 10) {
-                    real_run(&r, 10);
-                    CHECK(r.o.flags & JOY_F_GRIP); CHECK(r.o.flags & JOY_F_NOT_NEUTRAL);
-                    CHECK(r.max_out == 0 && r.o.fx == 0 && r.o.fy == 0);
-                }
-                real_push(&r, 0, 0, 50); real_run(&r, 450);   /* really neutral: now it drives */
-                CHECK(!(r.o.flags & JOY_F_NOT_NEUTRAL));
-                r.s.c.mode = 0; real_push(&r, 8, 45, 100); real_run(&r, 300);
-                CHECK(r.max_out > 0); CHECK(r.o.fx > 0);
-                real_push(&r, 8, 180, 100); real_run(&r, 1000);
-                CHECK(!(r.o.flags & JOY_F_NOT_NEUTRAL));      /* pulling back later does not stop the chair */
-                r.s.grip = false; real_run(&r, 10);
-                CHECK(!(r.o.flags & (JOY_F_GRIP | JOY_F_NOT_NEUTRAL)));
-            }
-    sim_t s; sim_init(&s, false); s.grip = true;              /* no calibration, no zero: neutral is not known */
+    for (int deg = 0; deg < 360; deg += 20) {
+        real_t r; real_init(&r, (uint32_t)(deg + 1)); r.s.button = false; real_run(&r, 1500);
+        real_push(&r, 5, deg, 100); real_run(&r, 200); CHECK(!(r.o.flags & JOY_F_BUTTON));
+        r.s.button = true; real_run(&r, 10); CHECK(r.o.flags & JOY_F_BUTTON);
+        CHECK(hypotf(r.o.ahead, r.o.right) > 0.1f);           /* button and push: a command at once, no neutral first */
+        r.lost = 3; real_run(&r, 2000); CHECK((r.o.flags & JOY_F_BUTTON) && (r.o.flags & JOY_F_FAULT));
+        CHECK(r.o.ahead == 0 && r.o.right == 0);
+    }
+    sim_t s; sim_init(&s, false); s.button = true;
     joy_out_t o = sim_run(&s, 2000);
-    CHECK(o.flags & JOY_F_GRIP); CHECK(o.flags & JOY_F_NOT_NEUTRAL);
+    CHECK((o.flags & JOY_F_BUTTON) && o.ahead == 0);
 }
 
 static void letting_go_is_never_held(void)
@@ -1177,13 +1095,13 @@ static void a_pull_back_is_not_held_up(void)
             for (int to = 90; to <= 270; to += 5)
                 for (int rise = 10; rise <= 40; rise += 15) {
                     real_t r; real_init(&r, (uint32_t)(from + 100 + to)); r.settle = settle; real_arm(&r); r.base = 0.05;
-                    real_push(&r, 8, from, 200); real_run(&r, 1000); CHECK(r.o.throttle > 0.1f);
+                    real_push(&r, 8, from, 200); real_run(&r, 1000); CHECK(r.o.ahead > 0.1f);
                     real_push(&r, 8, to, rise); real_run(&r, rise + 70);
-                    float t, st; joy_shape((float)r.tx, (float)r.ty, 0, &t, &st);
+                    float t, st; joy_shape((float)r.tx, (float)r.ty, &t, &st);
                     for (int k = 0; k < 20; k++) {
                         real_run(&r, 10);
-                        CHECK(r.o.throttle <= t + 0.05f);
-                        CHECK(r.o.steering * st >= 0 || fabsf(r.o.steering) < 0.05f || fabsf(st) < 0.1f);
+                        CHECK(r.o.ahead <= fmaxf(t, 0) + 0.05f);               /* stopping never waits */
+                        CHECK(r.o.right * st >= 0 || fabsf(r.o.right) < 0.05f || fabsf(st) < 0.1f);
                     }
                 }
 }
@@ -1196,7 +1114,7 @@ static void still_hand_or_rest_is_not_quiet(void)
         real_push(&r, 8, 9 * k, 300);
         int cut = 0;
         for (int t = 0; t < 10000; t += 10) { real_run(&r, 10); cut += t > 300 && r.max_out == 0 && !(k & 1 && fabs(cos(9 * k * M_PI / 180)) < 0.1); }
-        float th, st; joy_shape((float)r.fx, (float)r.fy, 0, &th, &st);
+        float th, st; joy_shape((float)r.fx, (float)r.fy, &th, &st);
         /* a weight exactly across cell A: A sees nothing at all while it comes on */
         if (fabsf(th) + fabsf(st) > 0.05f) CHECK(cut <= (k == 10 || k == 30 ? 40 : 0));
         CHECK(r.o.fault == JOY_FAULT_NONE);
@@ -1231,7 +1149,7 @@ static void outputs_fit_the_frame(void)
     take(&s); s.fx = 30; s.fy = 0;                       /* overload */
     joy_out_t o = sim_run(&s, 100);
     CHECK(o.flags & JOY_F_OVERLOAD);
-    CHECK(o.throttle <= 1.0f);
+    CHECK(o.ahead <= 1.0f);
     CHECK(o.age_ms <= 13);
 }
 
@@ -1240,7 +1158,7 @@ int main(void)
     RUN(no_calibration_never_drives);
     RUN(boot_arms_after_stable_zero);
     RUN(force_through_the_matrix_at_any_angle);
-    RUN(grip_released_means_zero_output);
+    RUN(the_stick_alone_is_reported_without_the_button);
     RUN(deadband_and_shaping);
     RUN(saturation_faults_and_latches);
     RUN(stale_channel_faults);
@@ -1248,9 +1166,7 @@ int main(void)
     RUN(frozen_value_faults);
     RUN(zero_out_of_range_refuses_to_arm);
     RUN(slow_drift_is_tracked_while_released);
-    RUN(mode_needs_neutral);
-    RUN(mode_returns_to_forward);
-    RUN(button_bounce_is_one_press);
+    RUN(the_button_closes_at_once_and_a_bounce_does_not_open_it);
     RUN(calibration_fit_recovers_matrix);
     RUN(calibration_needs_four_directions);
     RUN(non_finite_calibration_never_arms);
@@ -1261,7 +1177,6 @@ int main(void)
     RUN(sample_just_ahead_of_the_step_is_fresh);
     RUN(sample_far_ahead_of_the_step_faults);
     RUN(old_sample_faults_after_30_ms_across_the_wrap);
-    RUN(mode_rejected_ends_after_a_second_at_any_uptime);
     RUN(frozen_cell_does_not_arm_while_released);
     RUN(rearming_after_a_fault_needs_a_new_second_of_data);
     RUN(zero_tracking_has_a_total_bound);
@@ -1284,12 +1199,12 @@ int main(void)
     RUN(calibration_of_the_old_layout_is_refused);
     RUN(noise_does_not_revive_a_dead_cell);
     RUN(both_cells_lost_faults);
-    RUN(supply_dropout_needs_a_new_grip);
+    RUN(supply_dropout_needs_a_new_press);
     RUN(dead_inputs_do_not_arm);
     RUN(returning_contact_does_not_hold_the_dead_level);
     RUN(calibration_scale_must_fit_the_cells);
     RUN(bad_calibration_point_is_named);
-    RUN(gripping_while_pushing_is_not_neutral);
+    RUN(the_button_is_reported_whatever_else_is_true);
     RUN(letting_go_is_never_held);
     RUN(a_pull_back_is_not_held_up);
     RUN(still_hand_or_rest_is_not_quiet);

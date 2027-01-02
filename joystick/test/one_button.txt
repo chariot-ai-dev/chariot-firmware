@@ -1,0 +1,169 @@
+# The rule of the stick's ONE button (CH-REQ-11), case by case: what the hand does and what must come of it.
+# One list for everything that knows the rule: pair.c runs it through the stick's logic, the frame, the bytes and the
+# receiver, test_one_button.py through the cockpit's joystick.py.
+#
+# case NAME
+#   SECONDS HAND AHEAD RIGHT : STATE [AHEAD RIGHT] [! STATE of the receiver, where it is stricter on purpose]
+# HAND: b = the button is held, - = it is not. Then, for the whole line: x = no word from the stick (the line of the button
+#       still tells), h = at its start something else than the person stops the chair.
+# STATE at the end of the line: stands, hand = a person drives with this command, self = it goes on by itself.
+# AHEAD, RIGHT: of a full push. Times keep 0.1 s from the rule's own 2.0 s and 0.35 s, for what a load cell and a frame take.
+
+case button and push drives, ahead, back and turning
+  0.5 b  0.8  0.3 : hand  0.8 0.3
+  0.5 b -0.6  0   : hand -0.6 0
+  0.5 b  0    1   : hand  0   1
+  0.5 b  0   -1   : hand  0  -1
+  0.5 -  0    0   : stands
+
+case right is right in reverse
+  0.5 b -0.7  0.5 : hand -0.7  0.5
+  0.5 b -0.7 -0.5 : hand -0.7 -0.5
+
+case the button first, then the stick
+  0.5 b 0   0 : stands
+  0.5 b 0.5 0 : hand 0.5 0
+
+case the stick first, then the button
+  0.5 - 0.5 0 : stands
+  0.5 b 0.5 0 : hand 0.5 0
+
+case two seconds ahead, both let go: it goes on by itself
+  2.3 b 1 0 : hand 1 0
+  0.3 - 0 0 : self
+  20  - 0 0 : self
+
+case ahead and steering is ahead, too
+  2.3 b 0.6 0.6 : hand 0.6 0.6
+  0.3 - 0   0   : self
+
+case both let go too early
+  1.7 b 1 0 : hand 1 0
+  0.4 - 0 0 : stands
+  3.0 - 0 0 : stands
+
+case the stick let go too early
+  1.7 b 1 0 : hand 1 0
+  0.4 b 0 0 : stands
+  3.0 - 0 0 : stands
+
+case the button let go too early
+  1.7 b 1 0 : hand 1 0
+  0.4 - 1 0 : stands
+  3.0 - 0 0 : stands
+
+case the sloppy release, the stick first
+  2.3 b 1 0 : hand 1 0
+  0.2 b 0 0 : hand 1 0
+  0.3 - 0 0 : self
+
+case the sloppy release, the button first
+  2.3 b 1 0 : hand 1 0
+  0.2 - 1 0 : hand 1 0
+  0.3 - 0 0 : self
+
+case too sloppy, the stick first
+  2.3 b 1 0 : hand 1 0
+  0.6 b 0 0 : stands
+  5.0 - 0 0 : stands
+
+case too sloppy, the button first
+  2.3 b 1 0 : hand 1 0
+  0.6 - 1 0 : stands
+  5.0 - 0 0 : stands
+
+case a gap while ready, taken up again
+  2.3 b 1 0 : hand 1 0
+  0.2 b 0 0 : hand 1 0
+  0.3 b 1 0 : hand 1 0
+  0.3 - 0 0 : self
+
+case the button alone stops self-driving, and letting it go starts nothing
+  2.3 b 1 0 : hand 1 0
+  1.0 - 0 0 : self
+  0.2 b 0 0 : stands
+  1.0 b 0 0 : stands
+  3.0 - 0 0 : stands
+
+case the same press, then pushed: takes over, with its own two seconds
+  2.3 b 1 0 : hand 1 0
+  1.0 - 0 0 : self
+  1.0 b 0 0 : stands
+  1.0 b 1 0 : hand 1 0
+  0.5 - 0 0 : stands
+
+case button and stick take over from self-driving
+  2.3 b 1 0 : hand 1 0
+  1.0 - 0 0 : self
+  0.2 - 0 1 : self
+  0.3 b 0 1 : hand 0 1
+  0.5 - 0 0 : stands
+
+case takes over by pulling back
+  2.3 b  1 0 : hand 1 0
+  1.0 -  0 0 : self
+  0.3 b -1 0 : hand -1 0
+  3.0 b -1 0 : hand -1 0
+  0.5 -  0 0 : stands
+
+case a new press during the sloppy release is a stop
+  2.3  b 1 0 : hand 1 0
+  0.1  - 1 0 : hand 1 0
+  0.2  - 0 0 : self
+  0.15 b 0 0 : stands
+  1.0  - 0 0 : stands
+
+case the stick alone moves nothing at rest
+  5.0 -  1   0.5 : stands
+  0.3 -  0   0   : stands
+  1.0 - -1   0   : stands
+  1.0 -  0   1   : stands
+
+case the stick alone is a wish in self-driving: it stops nothing and drives nothing
+  2.3 b  1 0 : hand 1 0
+  1.0 -  0 0 : self
+  2.0 -  1 0 : self
+  0.3 -  0 0 : self
+  5.0 - -1 0 : self
+  0.3 -  0 0 : self
+  2.0 -  0 1 : self
+  2.0 -  0 -1 : self
+
+case back is never the way to self-driving
+  5.0 b -1 0 : hand -1 0
+  1.0 -  0 0 : stands
+
+case ready, then pulled back
+  2.3 b  1 0 : hand 1 0
+  0.3 b -1 0 : hand -1 0
+  1.0 -  0 0 : stands
+
+case turning on the spot is not the way to self-driving
+  5.0 b 0 1 : hand 0 1
+  1.0 - 0 0 : stands
+
+case no word from the stick while a person drives
+  1.0 b  1 0 : hand 1 0
+  0.3 bx 1 0 : stands
+  3.0 b  1 0 : stands
+  0.5 -  0 0 : stands
+  0.5 b  1 0 : hand 1 0
+
+case no word from the stick while self-driving is ready
+  2.3 b  1 0 : hand 1 0
+  0.3 bx 1 0 : stands
+  1.0 -  0 0 : stands
+
+case stopped by something else while a person drives
+  1.0 b  1 0 : hand 1 0
+  3.0 bh 1 0 : stands
+  0.5 b  0 0 : stands
+  0.3 b  1 0 : hand 1 0 ! stands
+  0.5 -  0 0 : stands
+  0.5 b  1 0 : hand 1 0
+
+case stopped by something else in self-driving
+  2.3 b  1 0 : hand 1 0
+  1.0 -  0 0 : self
+  5.0 -h 0 0 : stands
+  0.5 b  1 0 : hand 1 0

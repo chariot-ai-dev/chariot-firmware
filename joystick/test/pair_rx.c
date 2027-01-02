@@ -24,9 +24,10 @@ void rx_step(const rx_in_t *in, const uint8_t *bytes, size_t n, rx_out_t *out)
     ai.enable_pin = in->line;
     ai.vehicle_armed = in->vehicle_armed;
     ai.hold_ack = in->hold_ack;
+    ai.parked = ai.parked_soft = in->parked;
     ai.remote_hold = in->remote_hold;
     joy_arb_step(&arb, &ai, &ao);
     *out = (rx_out_t){ .owns = ao.owns, .driving = ao.driving, .want_hold = ao.want_mode == JOY_WANT_HOLD,
                        .want_manual = ao.want_mode == JOY_WANT_MANUAL, .throttle = ao.throttle, .steering = ao.steering,
-                       .need_neutral = ao.status_bits & JOY_S_NEED_NEUTRAL, .hold_seq = ao.hold_seq };
+                       .start_self = ao.start_self, .hold_seq = ao.hold_seq };
 }

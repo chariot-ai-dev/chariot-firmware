@@ -53,7 +53,6 @@ void joy_core_init(joy_core_t *c)
 {
     memset(c, 0, sizeof *c);
     c->fault = JOY_FAULT_BOOT;
-    c->mode = JOY_MODE_FORWARD;
 }
 
 void joy_core_set_cal(joy_core_t *c, const joy_cal_t *cal)
@@ -261,20 +260,16 @@ static int try_zero(joy_core_t *c)
     return 0;
 }
 
-void joy_shape(float fx, float fy, uint8_t mode, float *throttle, float *steering)
+void joy_shape(float fx, float fy, float *ahead, float *right)
 {
     float mag = sqrtf(fx * fx + fy * fy);
-    *throttle = 0; *steering = 0;
+    *ahead = 0; *right = 0;
     if (mag < JOY_DEADBAND_N) return;
     float u = (mag - JOY_DEADBAND_N) / (JOY_FULL_N - JOY_DEADBAND_N);
     if (u > 1) u = 1;
     u = (1 - JOY_EXPO) * u + JOY_EXPO * u * u * u;
-    float x = fx / mag * u, y = fy / mag * u;
-    switch (mode) {
-    case JOY_MODE_FORWARD: *throttle = x > 0 ? x : 0; *steering = y; break;
-    case JOY_MODE_BACK:    *throttle = x < 0 ? JOY_BACK_MAX * x : 0; *steering = y; break;
-    default:               *throttle = 0; *steering = y; break;  /* PIVOT */
-    }
+    *ahead = fx / mag * u;
+    *right = fy / mag * u;
 }
 
 /* the smaller of two commands, 0 if they point opposite ways */
@@ -284,13 +279,11 @@ static float lesser(float a, float b)
     return fabsf(a) < fabsf(b) ? a : b;
 }
 
-static bool button_edge(joy_core_t *c, bool level)
+/* closed at once, open after JOY_BUTTON_OPEN steps: a bounce is no letting go, and the receiver has the line as well */
+static bool button_held(joy_core_t *c, bool closed)
 {
-    if (level == c->btn_stable) { c->btn_count = 0; return false; }
-    if (++c->btn_count < JOY_BUTTON_DEBOUNCE) return false;
-    c->btn_count = 0;
-    c->btn_stable = level;
-    return level;            /* press = rising edge of the debounced level */
+    c->open_count = closed ? 0 : c->open_count < JOY_BUTTON_OPEN ? c->open_count + 1 : c->open_count;
+    return c->open_count < JOY_BUTTON_OPEN;
 }
 
 /* ms since the last sample of a channel, right across the 32-bit wrap; UINT32_MAX = never. A sample
@@ -302,13 +295,14 @@ static uint32_t sample_age(const joy_core_t *c, int ch, uint32_t now_ms)
     return now_ms - c->last_t[ch];
 }
 
-void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_out_t *o)
+void joy_core_step(joy_core_t *c, uint32_t now_ms, bool closed, joy_out_t *o)
 {
     memset(o, 0, sizeof *o);
+    const bool button = button_held(c, closed);
     bool zeroing = false;
     /* faults found by the sampler */
     if (c->pending_fault) { set_fault(c, c->pending_fault); c->pending_fault = 0; }
-    if (both_dead(c)) set_fault(c, JOY_FAULT_NOISE_A);        /* also at rest: contact that comes back needs a new grip */
+    if (both_dead(c)) set_fault(c, JOY_FAULT_NOISE_A);        /* also at rest: contact that comes back needs a new press */
     /* staleness */
     uint32_t newest_age = UINT32_MAX;
     bool stale = false;
@@ -323,8 +317,8 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
     }
     if (!c->cal.valid) { c->armed = false; c->fault = JOY_FAULT_NO_CAL; }
 
-    /* (re-)arm: only with the grip released, data fresh, calibration present */
-    if (!c->armed && !grip && !stale && c->cal.valid) {
+    /* (re-)arm: only with the button open, data fresh, calibration present */
+    if (!c->armed && !button && !stale && c->cal.valid) {
         zeroing = true;
         int r = try_zero(c);
         if (r == 0) { c->armed = true; c->zero_valid = true; c->fault = JOY_FAULT_NONE; }
@@ -337,7 +331,7 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
         float d0 = (float)c->val[0] - c->zero[0], d1 = (float)c->val[1] - c->zero[1];
         force(&c->cal, d0, d1, &fx, &fy);
         /* slow re-zero while released and the residual force is small */
-        if (!grip && c->armed && sqrtf(fx * fx + fy * fy) < JOY_TRACK_LIMIT_N) {
+        if (!button && c->armed && sqrtf(fx * fx + fy * fy) < JOY_TRACK_LIMIT_N) {
             float a = (JOY_STEP_MS / 1000.0f) / JOY_TRACK_TAU_S;
             float z0 = c->zero[0] + a * d0, z1 = c->zero[1] + a * d1, tx, ty;
             force(&c->cal, z0 - c->zero_cap[0], z1 - c->zero_cap[1], &tx, &ty);
@@ -348,58 +342,28 @@ void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button, joy_o
     if (!isfinite(mag)) { set_fault(c, JOY_FAULT_NO_CAL); fx = fy = mag = 0; }  /* also if fx or fy is not finite */
 
     bool lost = false;
-    if (grip && c->armed && mag >= JOY_DEADBAND_N) lost = lost_cell(c, now_ms);
+    if (button && c->armed && mag >= JOY_DEADBAND_N) lost = lost_cell(c, now_ms);
     else for (int ch = 0; ch < JOY_NCH; ch++) c->suspect[ch] = false;
 
-    /* mode state machine: needs neutral for a while; uses force even with the grip released */
-    bool neutral = mag < JOY_DEADBAND_N;
-    if (!c->neutral_known) { c->neutral_since = now_ms; c->neutral_known = true; }
-    if (!neutral) c->neutral_since = now_ms;
-    uint32_t neutral_ms = neutral ? now_ms - c->neutral_since : 0;
-    if (button_edge(c, button)) {
-        if (neutral && neutral_ms >= JOY_MODE_NEUTRAL_MS) {
-            c->mode = (uint8_t)((c->mode + 1) % 3);
-            c->neutral_since = now_ms;
-        } else {
-            c->rejected = true;
-            c->rejected_at = now_ms;
-        }
-    }
-    if (c->mode != JOY_MODE_FORWARD && neutral && neutral_ms >= JOY_MODE_RETURN_MS) {
-        c->mode = JOY_MODE_FORWARD;
-        c->neutral_since = now_ms;
-    }
-
-    if (now_ms - c->rejected_at >= JOY_MODE_REJECT_MS) c->rejected = false;
-
-    /* Zero output is no proof of a neutral stick (pulling back in FORWARD), so the stick says itself when the
-     * force has been neutral after the grip closed. GRIP is the contact alone: it must stop self-driving at once. */
-    if (!grip || !c->armed) c->hand = JOY_OPEN;
-    else if (c->hand == JOY_OPEN && neutral) { c->hand = JOY_SETTLING; c->hand_since = now_ms; }
-    else if (c->hand == JOY_SETTLING && !neutral) c->hand = JOY_OPEN;
-    else if (c->hand == JOY_SETTLING && now_ms - c->hand_since >= JOY_GRIP_NEUTRAL_MS) c->hand = JOY_READY;
-    bool not_neutral = grip && c->hand != JOY_READY;
-
-    /* outputs */
-    if (!not_neutral) { o->fx = fx; o->fy = fy; }
-    o->mag = mag; o->mode = c->mode; o->fault = c->fault;
-    o->flags = (uint8_t)((grip ? JOY_F_GRIP : 0) | (not_neutral ? JOY_F_NOT_NEUTRAL : 0) | (c->armed ? JOY_F_ARMED : 0) |
+    /* outputs. The stick reports a pull as a pull and a push without the button as a push: what it means is for the
+     * receiver to say (joy_arb.h) and, in self-driving, for Linux */
+    o->fx = fx; o->fy = fy;
+    o->mag = mag; o->fault = c->fault;
+    o->flags = (uint8_t)((button ? JOY_F_BUTTON : 0) | (c->armed ? JOY_F_ARMED : 0) |
                          (c->fault != JOY_FAULT_NONE ? JOY_F_FAULT : 0) |
                          (c->cal.valid ? JOY_F_CALIBRATED : 0) | (zeroing ? JOY_F_ZEROING : 0) |
-                         (c->rejected ? JOY_F_MODE_REJECTED : 0) |
                          (mag > JOY_OVERLOAD_N ? JOY_F_OVERLOAD : 0));
     o->age_ms = newest_age > 255 ? 255 : (uint8_t)newest_age;
-    if (c->hand == JOY_READY && c->fault == JOY_FAULT_NONE && !stale && (!lost || c->hold)) {
-        joy_shape(fx, fy, c->mode, &o->throttle, &o->steering);
+    if (c->armed && c->fault == JOY_FAULT_NONE && !stale && (!lost || c->hold)) {
+        joy_shape(fx, fy, &o->ahead, &o->right);
         if (c->hold) {                                        /* is the new force real? less of both, so stopping never waits */
             float ox, oy, t, s;
             force(&c->cal, (float)c->held[0] - c->zero[0], (float)c->held[1] - c->zero[1], &ox, &oy);
-            joy_shape(ox, oy, c->mode, &t, &s);
-            o->throttle = lesser(o->throttle, t);
-            o->steering = lesser(o->steering, s);
+            joy_shape(ox, oy, &t, &s);
+            o->ahead = lesser(o->ahead, t);
+            o->right = lesser(o->right, s);
         }
     }
-    c->last_step = now_ms;
 }
 
 /* ---- calibration: least squares F = M r ---- */

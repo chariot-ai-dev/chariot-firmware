@@ -70,9 +70,9 @@ static void help(void)
     printf("commands:\n"
            "  status                  frame fields, faults, R5F status\n"
            "  stream on [div] | off   print every div-th frame (default 10 = 10 Hz)\n"
-           "  log on | off            every raw sample: R,ms,A,B,grip,fault,throttle,steering,lines dropped\n"
+           "  log on | off            every raw sample: R,ms,A,B,button,fault,ahead,right,lines dropped\n"
            "  raw                     mean raw counts of the last second (both cells)\n"
-           "  cal begin               stick UNLOADED and grip released: record the zero\n"
+           "  cal begin               stick UNLOADED and button open: record the zero\n"
            "  cal add <deg> <grams>   hang <grams> pulling towards <deg> (0 = forward, 90 = right)\n"
            "  cal fit                 least-squares 2x2 matrix (needs >= 4 directions)\n"
            "  cal save | show | clear store in NVS / print / erase\n");
@@ -86,10 +86,10 @@ static void cmd(char *line)
     if (!strcmp(argv[0], "help")) { help(); return; }
     if (!strcmp(argv[0], "status")) {
         joy_state_t s = g_last;
-        printf("seq=%u flags=0x%02x mode=%u fault=%u fx=%.2fN fy=%.2fN thr=%d str=%d age=%ums cal=%s\n",
-               s.seq, s.flags, s.mode, s.fault, s.fx_cN / 100.0, s.fy_cN / 100.0, s.throttle, s.steering,
+        printf("seq=%u flags=0x%02x fault=%u fx=%.2fN fy=%.2fN ahead=%d right=%d age=%ums cal=%s\n",
+               s.seq, s.flags, s.fault, s.fx_cN / 100.0, s.fy_cN / 100.0, s.ahead, s.right,
                s.age_ms, g_core.cal.valid ? "yes" : "NO");
-        if (s.flags & JOY_F_NOT_NEUTRAL) printf("gripped, but not neutral yet: the force reads 0 until the stick was left alone for %u ms\n", JOY_GRIP_NEUTRAL_MS);
+
         refused_note();
         uint32_t age = r5f_age_ms();
         if (age != UINT32_MAX) printf("r5f: last_seq=%u state=0x%02x (%lu ms ago)\n", g_r5f.last_seq, g_r5f.state, (unsigned long)age);
@@ -103,7 +103,7 @@ static void cmd(char *line)
     }
     if (!strcmp(argv[0], "log")) {
         g_log = argc > 1 && !strcmp(argv[1], "on");
-        if (g_log) printf("R,ms,A,B,grip,fault,throttle,steering,dropped\n");
+        if (g_log) printf("R,ms,A,B,button,fault,ahead,right,dropped\n");
         return;
     }
     if (!strcmp(argv[0], "raw")) {
@@ -143,7 +143,7 @@ static void cmd(char *line)
         } else if (!strcmp(argv[1], "save") && s_pending.valid) {
             if (cal_save(&s_pending) == 0) {
                 xSemaphoreTake(g_lock, portMAX_DELAY); joy_core_set_cal(&g_core, &s_pending); xSemaphoreGive(g_lock);
-                printf("saved; release the grip to re-arm, then check: push forward -> fx > 0, push right -> fy > 0\n");
+                printf("saved; let the button go to re-arm, then check: push forward -> fx > 0, push right -> fy > 0\n");
             } else printf("not saved (NVS write failed or calibration not usable)\n");
         } else if (!strcmp(argv[1], "show")) {
             joy_cal_t c = g_core.cal;

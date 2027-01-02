@@ -9,8 +9,8 @@ static void crc_check_value(void)
 
 static joy_state_t sample_state(void)
 {
-    joy_state_t s = { .seq = 200, .flags = JOY_F_GRIP | JOY_F_ARMED | JOY_F_CALIBRATED, .mode = JOY_MODE_BACK,
-                      .fault = 0, .fx_cN = -1234, .fy_cN = 567, .throttle = -300, .steering = 999, .age_ms = 7 };
+    joy_state_t s = { .seq = 200, .flags = JOY_F_BUTTON | JOY_F_ARMED | JOY_F_CALIBRATED,
+                      .fault = 0, .fx_cN = -1234, .fy_cN = 567, .ahead = -300, .right = 999, .age_ms = 7 };
     return s;
 }
 
@@ -19,7 +19,7 @@ static void state_roundtrip(void)
     uint8_t buf[JOY_STATE_FRAME_BYTES];
     joy_state_t s = sample_state(), d;
     CHECK(joy_encode_state(&s, buf) == 20);
-    CHECK(buf[0] == 0xA5 && buf[1] == 0x5A && buf[2] == 0x01 && buf[3] == 14);
+    CHECK(buf[0] == 0xA5 && buf[1] == 0x5A && buf[2] == 0x02 && buf[3] == 14);
     joy_parser_t p; joy_parser_init(&p);
     int type = 0;
     for (size_t i = 0; i < sizeof buf; i++) type = joy_parser_push(&p, buf[i]);
@@ -27,9 +27,9 @@ static void state_roundtrip(void)
     CHECK(joy_decode_state(joy_parser_payload(&p), joy_parser_len(&p), &d) == 0);
     /* field by field: joy_state_t ends in a padding byte that no assignment has to set, so memcmp of
        the structs compares stack garbage */
-    CHECK(d.seq == s.seq && d.flags == s.flags && d.mode == s.mode && d.fault == s.fault);
+    CHECK(d.seq == s.seq && d.flags == s.flags && d.fault == s.fault);
     CHECK(d.fx_cN == s.fx_cN && d.fy_cN == s.fy_cN);
-    CHECK(d.throttle == s.throttle && d.steering == s.steering);
+    CHECK(d.ahead == s.ahead && d.right == s.right);
     CHECK(d.age_ms == s.age_ms);
 }
 
@@ -120,12 +120,23 @@ static void decode_rejects_out_of_range(void)
 {
     uint8_t buf[JOY_STATE_FRAME_BYTES];
     joy_state_t s = sample_state(), d;
-    s.throttle = 1001;
+    s.ahead = 1001;
     joy_encode_state(&s, buf);
     CHECK(joy_decode_state(&buf[4], 14, &d) != 0);
-    s = sample_state(); s.mode = 3; joy_encode_state(&s, buf);
+    s = sample_state(); joy_encode_state(&s, buf); buf[6] = 1;      /* the byte that must be 0: a mode of v1 */
     CHECK(joy_decode_state(&buf[4], 14, &d) != 0);
     CHECK(joy_decode_state(&buf[4], 13, &d) != 0);
+}
+
+/* its bit 0 was a grip that a hand closes by holding on: taken for the button it would drive */
+static void a_stick_of_v1_is_not_understood(void)
+{
+    uint8_t buf[JOY_STATE_FRAME_BYTES];
+    joy_state_t s = sample_state(); joy_encode_state(&s, buf);
+    buf[2] = 0x01;
+    uint16_t crc = joy_crc16(&buf[2], 2 + JOY_STATE_LEN); buf[18] = (uint8_t)crc; buf[19] = (uint8_t)(crc >> 8);
+    joy_parser_t p; joy_parser_init(&p); int frames = 0;
+    CHECK(feed(&p, buf, sizeof buf, &frames) != JOY_TYPE_STATE);
 }
 
 int main(void)
@@ -137,5 +148,6 @@ int main(void)
     RUN(parser_rejects_bad_crc);
     RUN(parser_back_to_back_and_split);
     RUN(decode_rejects_out_of_range);
+    RUN(a_stick_of_v1_is_not_understood);
     return TT_DONE();
 }

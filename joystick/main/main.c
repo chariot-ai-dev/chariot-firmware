@@ -1,5 +1,5 @@
 /* Force joystick firmware, ESP32-C3. Reads two HX711 (80 SPS, shared SCK), runs the pure logic
- * in ../logic (zero, plausibility, matrix, shaping, mode), sends JOY_STATE frames at 100 Hz on
+ * in ../logic (zero, plausibility, matrix, shaping, the button), sends JOY_STATE frames at 100 Hz on
  * UART1 to the R5F (docs/JOYSTICK-FRAME.md) and offers a text console on the USB port. */
 #include <string.h>
 #include "app.h"
@@ -25,7 +25,7 @@ joy_status_t g_r5f;
 volatile uint32_t g_r5f_ms;
 joy_state_t g_last;
 static QueueHandle_t s_streamq;
-typedef struct { uint32_t t; int32_t a, b; uint32_t dropped; bool grip; } raw_t;
+typedef struct { uint32_t t; int32_t a, b; uint32_t dropped; bool button; } raw_t;
 static QueueHandle_t s_rawq;
 
 uint32_t app_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -80,7 +80,7 @@ static void hx_task(void *arg)
             xSemaphoreGive(g_lock);
             static uint32_t dropped;
             if (g_log) {
-                raw_t r = { .t = t, .a = a, .b = b, .dropped = dropped, .grip = gpio_get_level(PIN_GRIP) == 1 };
+                raw_t r = { .t = t, .a = a, .b = b, .dropped = dropped, .button = gpio_get_level(PIN_BUTTON) == 1 };
                 if (xQueueSend(s_rawq, &r, 0) != pdTRUE) dropped++;   /* never wait for USB */
             } else dropped = 0;
         }
@@ -96,23 +96,20 @@ static int16_t clamp16(float v, float lo, float hi)
     return (int16_t)(v < 0 ? v - 0.5f : v + 0.5f);
 }
 
+/* what the receiver says it does, for it decides: green = a person drives, turning blue = let both go now, blue = it goes
+ * by itself, dim white = it stands. Without the receiver's word: dim amber */
 static void led_update(const joy_out_t *o, uint32_t now)
 {
-    static const uint8_t col[3][3] = { { 0, 255, 0 }, { 255, 140, 0 }, { 0, 80, 255 } }; /* FWD BACK PIVOT */
     bool blink = (now / 250) & 1;
     if (o->flags & JOY_F_FAULT) { ws2812_set(blink ? 255 : 0, 0, 0); return; }
-    if (o->flags & JOY_F_MODE_REJECTED) { ws2812_set(blink ? 200 : 0, blink ? 200 : 0, blink ? 200 : 0); return; }
     if (o->flags & JOY_F_ZEROING) { ws2812_set(20, 20, 20); return; }
-    bool r5f_fresh = r5f_age_ms() < 1000;
-    if (r5f_fresh && (g_r5f.state & (JOY_S_REMOTE_STOP | JOY_S_ESTOP_OPEN))) {   /* chair stopped from outside */
-        ws2812_set(blink ? 200 : 40, 0, blink ? 200 : 40); return;
-    }
-    if (r5f_fresh && (o->flags & JOY_F_GRIP) && (g_r5f.state & JOY_S_NEED_NEUTRAL) && blink) {
-        ws2812_set(0, 0, 0); return;                                          /* blink: let go of the stick */
-    }
-    int div = (o->flags & JOY_F_GRIP) ? 1 : 8;          /* dim while the hand is off the grip */
-    const uint8_t *c = col[o->mode % 3];
-    ws2812_set((uint8_t)(c[0] / div), (uint8_t)(c[1] / div), (uint8_t)(c[2] / div));
+    if (r5f_age_ms() >= 1000) { ws2812_set(30, 15, 0); return; }
+    uint8_t st = g_r5f.state;
+    if (st & (JOY_S_REMOTE_STOP | JOY_S_ESTOP_OPEN)) ws2812_set(blink ? 200 : 40, 0, blink ? 200 : 40);   /* stopped from outside */
+    else if (st & JOY_S_READY) ws2812_set(0, blink ? 0 : 255, blink ? 255 : 0);
+    else if (st & JOY_S_ACTIVE) ws2812_set(0, 255, 0);
+    else if (st & JOY_S_SELF) ws2812_set(0, 80, 255);
+    else ws2812_set(20, 20, 20);
 }
 
 /* ---- 100 Hz: inputs -> logic -> frame on UART1 (+ text copy on USB) ---- */
@@ -123,18 +120,17 @@ static void frame_task(void *arg)
     uint8_t seq = 0, buf[JOY_STATE_FRAME_BYTES];
     for (;;) {
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
-        bool grip = gpio_get_level(PIN_GRIP) == 1;
-        bool button = gpio_get_level(PIN_BUTTON) == 0;
+        bool button = gpio_get_level(PIN_BUTTON) == 1;
         joy_out_t o;
         xSemaphoreTake(g_lock, portMAX_DELAY);
         uint32_t now = app_ms();     /* under the lock: no stored sample can be newer */
-        joy_core_step(&g_core, now, grip, button, &o);
+        joy_core_step(&g_core, now, button, &o);
         xSemaphoreGive(g_lock);
-        joy_state_t s = { .seq = seq++, .flags = o.flags, .mode = o.mode, .fault = o.fault,
+        joy_state_t s = { .seq = seq++, .flags = o.flags, .fault = o.fault,
                           .fx_cN = clamp16(o.fx * 100.0f, -32767, 32767),
                           .fy_cN = clamp16(o.fy * 100.0f, -32767, 32767),
-                          .throttle = clamp16(o.throttle * 1000.0f, -1000, 1000),
-                          .steering = clamp16(o.steering * 1000.0f, -1000, 1000), .age_ms = o.age_ms };
+                          .ahead = clamp16(o.ahead * 1000.0f, -1000, 1000),
+                          .right = clamp16(o.right * 1000.0f, -1000, 1000), .age_ms = o.age_ms };
         size_t n = joy_encode_state(&s, buf);
         uart_write_bytes(JOY_UART, buf, n);
         g_last = s;
@@ -151,8 +147,8 @@ static void stream_task(void *arg)
     joy_state_t s;
     for (;;)
         if (xQueueReceive(s_streamq, &s, portMAX_DELAY) == pdTRUE)
-            printf("J seq=%u fl=0x%02x mode=%u fault=%u fx=%.2f fy=%.2f thr=%d str=%d age=%u r5f=0x%02x\n",
-                   s.seq, s.flags, s.mode, s.fault, s.fx_cN / 100.0, s.fy_cN / 100.0, s.throttle, s.steering,
+            printf("J seq=%u fl=0x%02x fault=%u fx=%.2f fy=%.2f ahead=%d right=%d age=%u r5f=0x%02x\n",
+                   s.seq, s.flags, s.fault, s.fx_cN / 100.0, s.fy_cN / 100.0, s.ahead, s.right,
                    s.age_ms, r5f_age_ms() < 1000 ? g_r5f.state : 0xFF);
 }
 
@@ -162,8 +158,8 @@ static void log_task(void *arg)
     raw_t r;
     for (;;)
         if (xQueueReceive(s_rawq, &r, portMAX_DELAY) == pdTRUE)
-            printf("R,%lu,%ld,%ld,%d,%u,%d,%d,%lu\n", (unsigned long)r.t, (long)r.a, (long)r.b, r.grip,
-                   g_last.fault, g_last.throttle, g_last.steering, (unsigned long)r.dropped);
+            printf("R,%lu,%ld,%ld,%d,%u,%d,%d,%lu\n", (unsigned long)r.t, (long)r.a, (long)r.b, r.button,
+                   g_last.fault, g_last.ahead, g_last.right, (unsigned long)r.dropped);
 }
 
 /* ---- R5F_STATUS receiver (informational) ---- */
@@ -188,12 +184,9 @@ void app_main(void)
     esp_err_t e = nvs_flash_init();
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
 
-    gpio_config_t grip = { .pin_bit_mask = 1ULL << PIN_GRIP, .mode = GPIO_MODE_INPUT,
-                           .pull_down_en = GPIO_PULLDOWN_ENABLE };     /* open cable = released */
-    gpio_config(&grip);
-    gpio_config_t btn = { .pin_bit_mask = 1ULL << PIN_BUTTON, .mode = GPIO_MODE_INPUT,
-                          .pull_up_en = GPIO_PULLUP_ENABLE };
-    gpio_config(&btn);
+    gpio_config_t button = { .pin_bit_mask = 1ULL << PIN_BUTTON, .mode = GPIO_MODE_INPUT,
+                             .pull_down_en = GPIO_PULLDOWN_ENABLE };     /* open cable = let go */
+    gpio_config(&button);
     hx711_init();
     ws2812_init(PIN_LED);
     ws2812_set(20, 0, 0);

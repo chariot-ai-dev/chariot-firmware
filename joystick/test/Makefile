@@ -5,7 +5,7 @@ LOGIC = ../logic/joy_frame.c ../logic/joy_core.c
 BIN = build
 test: $(BIN)/test_frame $(BIN)/test_core
 	./$(BIN)/test_frame && ./$(BIN)/test_core
-	@$(MAKE) --no-print-directory pair
+	@$(MAKE) --no-print-directory pair cockpit
 $(BIN)/%: %.c $(LOGIC) ../logic/*.h tiny_test.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -o $@ $< $(LOGIC) -lm
@@ -25,8 +25,16 @@ else
 	for f in $(RX)/joy_arb.c $(RX)/joy_frame.c pair_rx.c; do \
 	    $(CC) $(CFLAGS_RX) $(RENAME) -c -o $(BIN)/rx_$$(basename $$f .c).o $$f || exit 1; done
 	$(CC) $(CFLAGS) -o $(BIN)/pair pair.c $(LOGIC) $(BIN)/rx_joy_arb.o $(BIN)/rx_joy_frame.o $(BIN)/rx_pair_rx.o -lm
-	./$(BIN)/pair
+	./$(BIN)/pair one_button.txt
+endif
+
+# The same list of cases through the cockpit's joystick.py. JOY_COCKPIT = the folder it lies in
+cockpit:
+ifeq ($(JOY_COCKPIT),)
+	@echo "SKIPPED: one_button.txt through the cockpit (set JOY_COCKPIT to the folder of joystick.py)"
+else
+	python3 test_one_button.py $(JOY_COCKPIT)
 endif
 clean:
 	rm -rf $(BIN)
-.PHONY: test pair clean
+.PHONY: test pair cockpit clean

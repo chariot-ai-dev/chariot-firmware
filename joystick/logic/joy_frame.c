@@ -25,9 +25,9 @@ static size_t finish(uint8_t *out, uint8_t type, uint8_t len)
 size_t joy_encode_state(const joy_state_t *s, uint8_t out[JOY_STATE_FRAME_BYTES])
 {
     uint8_t *p = &out[4];
-    p[0] = s->seq; p[1] = s->flags; p[2] = s->mode; p[3] = s->fault;
+    p[0] = s->seq; p[1] = s->flags; p[2] = 0; p[3] = s->fault;
     put16(&p[4], (uint16_t)s->fx_cN); put16(&p[6], (uint16_t)s->fy_cN);
-    put16(&p[8], (uint16_t)s->throttle); put16(&p[10], (uint16_t)s->steering);
+    put16(&p[8], (uint16_t)s->ahead); put16(&p[10], (uint16_t)s->right);
     p[12] = s->age_ms; p[13] = 0;
     return finish(out, JOY_TYPE_STATE, JOY_STATE_LEN);
 }
@@ -42,12 +42,11 @@ size_t joy_encode_status(const joy_status_t *s, uint8_t out[JOY_STATUS_FRAME_BYT
 int joy_decode_state(const uint8_t *p, size_t len, joy_state_t *s)
 {
     if (len != JOY_STATE_LEN) return -1;
-    s->seq = p[0]; s->flags = p[1]; s->mode = p[2]; s->fault = p[3];
+    s->seq = p[0]; s->flags = p[1]; s->fault = p[3];
     s->fx_cN = (int16_t)get16(&p[4]); s->fy_cN = (int16_t)get16(&p[6]);
-    s->throttle = (int16_t)get16(&p[8]); s->steering = (int16_t)get16(&p[10]);
+    s->ahead = (int16_t)get16(&p[8]); s->right = (int16_t)get16(&p[10]);
     s->age_ms = p[12];
-    if (s->mode > JOY_MODE_PIVOT || s->throttle < -1000 || s->throttle > 1000 ||
-        s->steering < -1000 || s->steering > 1000) return -2;
+    if (p[2] != 0 || s->ahead < -1000 || s->ahead > 1000 || s->right < -1000 || s->right > 1000) return -2;
     return 0;
 }
 

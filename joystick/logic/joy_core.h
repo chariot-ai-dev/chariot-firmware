@@ -1,9 +1,9 @@
-/* Joystick core logic: zero capture, plausibility, calibration matrix, shaping, mode state
- * machine. Pure C (float), no platform code; the ESP32 app and the host tests drive it.
+/* Joystick core logic: zero capture, plausibility, calibration matrix, shaping,
+ * the button. Pure C (float), no platform code; the ESP32 app and the host tests drive it.
  *
  * Use: joy_core_init(); joy_core_set_cal() with stored calibration; then
  *   joy_core_sample(ch, raw, t_ms)   for every HX711 conversion (any thread, under a lock)
- *   joy_core_step(now_ms, grip, button, &out) every 10 ms -> fill a JOY_STATE frame from out.
+ *   joy_core_step(now_ms, button, &out) every 10 ms -> fill a JOY_STATE frame from out.
  *     Read now_ms under the same lock: a time from before it can be older than the newest sample.
  */
 #ifndef JOY_CORE_H
@@ -23,9 +23,9 @@ bool joy_cal_usable(const joy_cal_t *cal);  /* finite, cells far enough apart, e
 
 typedef struct {
     /* outputs, ready for the frame */
-    uint8_t flags, mode, fault, age_ms;
+    uint8_t flags, fault, age_ms;
     float fx, fy;           /* N */
-    float throttle, steering; /* -1..1 */
+    float ahead, right;     /* -1..1 of a full push, + = ahead, + = to the right. With the button open too: a wish at most */
     float mag;              /* |F| in N */
 } joy_out_t;
 
@@ -55,11 +55,7 @@ typedef struct {
     /* state */
     bool armed, zero_valid;
     uint8_t fault;          /* latched first fault since the last re-arm */
-    uint8_t mode;
-    enum { JOY_OPEN, JOY_SETTLING, JOY_READY } hand;          /* grip open or force not neutral; neutral, not long enough; may drive */
-    uint32_t neutral_since, hand_since, rejected_at, last_step;
-    bool neutral_known, rejected;
-    int btn_count; bool btn_stable, btn_prev;
+    int open_count;         /* steps in a row with the button open */
 } joy_core_t;
 
 void joy_core_init(joy_core_t *c);
@@ -67,10 +63,10 @@ void joy_core_set_cal(joy_core_t *c, const joy_cal_t *cal);   /* an unusable cal
 void joy_core_sample(joy_core_t *c, int ch, int32_t raw, uint32_t t_ms);
 /* mean and largest peak-to-peak (counts) of the last JOY_ZERO_WINDOW samples; false = not that many yet */
 bool joy_core_window(const joy_core_t *c, float mean[JOY_NCH], float *pp);
-void joy_core_step(joy_core_t *c, uint32_t now_ms, bool grip, bool button_pressed, joy_out_t *out);
+void joy_core_step(joy_core_t *c, uint32_t now_ms, bool button, joy_out_t *out);
 
-/* shaping + mode mapping (exposed for tests): force vector -> throttle/steering */
-void joy_shape(float fx, float fy, uint8_t mode, float *throttle, float *steering);
+/* shaping (exposed for tests): force vector -> part of a full push in each direction */
+void joy_shape(float fx, float fy, float *ahead, float *right);
 
 /* calibration fit: n samples of (raw - zero) per cell and the known force vector (N) */
 typedef struct {
