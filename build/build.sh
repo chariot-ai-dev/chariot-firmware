@@ -18,12 +18,13 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 die() { echo "build: $*" >&2; exit 1; }
 usage() { sed -n '2,/^set /{/^set /!p}' "$0" >&2; exit 2; }
 
-variant='' out='' embed=''
+variant='' out='' embed='' i2099off=''
 while [ $# -gt 0 ]; do
     case $1 in
     --variant) variant=${2:-}; shift 2 || usage ;;
     --out) out=${2:-}; shift 2 || usage ;;
     --embed-commit) embed=${2:-}; shift 2 || usage ;;
+    --i2099-off) i2099off=1; shift ;;     # counter-test: the hil image, but the core's deadlock is not worked around
     -*) usage ;;
     *) break ;;
     esac
@@ -55,6 +56,8 @@ for v in imu imu-spi joystick cam-imu bench hil; do
 done
 name=${name:-base}
 
+[ -z "$i2099off" ] || [ "$name" = hil ] || die "--i2099-off is for the hil image alone"
+
 "$here/fetch.sh" --check "$work"
 
 image=$(awk -F'\t' '$1 == "image" { print $2 }' "$here/inputs.lock")
@@ -64,6 +67,10 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 # waf writes into its source tree, so each build gets its own copy; the checked sources stay as they are.
 cp -a --reflink=auto "$work/ardupilot" "$out/src"
+if [ -n "$i2099off" ]; then
+    echo CONFIG_SOC_TI_K3_R5F_ERRATUM_I2099_TEST_OFF=y > "$out/src/i2099-off.conf"
+    conf="$conf;/ap/i2099-off.conf"
+fi
 
 args=(--rm --network none --read-only --tmpfs "/tmp:exec" -u "$(id -u):$(id -g)" -w /ap
     -v "$out/src:/ap" -v "$work/ws:/ws:ro"
@@ -80,7 +87,7 @@ args=(--rm --network none --read-only --tmpfs "/tmp:exec" -u "$(id -u):$(id -g)"
 echo "build: variant $name, log in $out/build.log"
 start=$SECONDS
 # shellcheck disable=SC2016  # expanded in the container
-docker run "${args[@]}" "$image" bash -euc '
+docker run "${args[@]}" "$image" ${NICE:+nice -n "$NICE"} bash -euc '
     : "${ZEPHYR_BASE:?must name the pinned Zephyr}"
     test -f "$ZEPHYR_BASE/VERSION"
     python3 ./waf configure --board beaglebone_ai64 --no-submodule-update
@@ -98,6 +105,11 @@ has() { grep -qx "CONFIG_AP_HAL_ZEPHYR_$1" "$z/zephyr/.config"; }
 cap="no duty cap"
 freeze=FREEZE-TEST-NOT-FOR-A-CHAIR            # Freeze.cpp prints it: a packet can freeze the core
 grep -qx CONFIG_SOC_TI_K3_R5F_ERRATUM_I2099=y "$z/zephyr/.config" || die "variant $name without the workaround for the core's deadlock (i2099)"
+if [ -n "$i2099off" ]; then
+    grep -qx CONFIG_SOC_TI_K3_R5F_ERRATUM_I2099_TEST_OFF=y "$z/zephyr/.config" || die "the workaround is not off"
+else
+    ! grep -qx CONFIG_SOC_TI_K3_R5F_ERRATUM_I2099_TEST_OFF=y "$z/zephyr/.config" || die "variant $name with the workaround off"
+fi
 has WATCHDOG=y || die "variant $name without the watchdog of the core"
 sim_stick=SIMULATED-STICK-NOT-FOR-A-CHAIR    # JoystickSimPins.h prints it: a stick that a program on Linux can move
 if [ "$name" = hil ]; then
@@ -123,6 +135,10 @@ else
     note="CAN DRIVE THE MOTORS: $cap"
 fi
 
+if [ -n "$i2099off" ]; then
+    name=hil-i2099off
+    note="COUNTER-TEST, THE CORE MAY HANG AT ANY MOMENT: $note"
+fi
 elf=ardurover-ai64-main_r5f1_0-$name.elf
 cp "$z/zephyr/zephyr.elf" "$out/$elf"
 cp "$z/zephyr/.config" "$out/$name.config"
