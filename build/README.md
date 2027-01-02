@@ -19,6 +19,10 @@ The variants differ in safety: some can move the chair. A person picks the varia
 the script checks the motor bridge, the duty cap and the simulation switch in the resulting configuration against the
 variant. The variant is in the file name and in `BUILD-INFO`.
 
+Two options build the `hil` image otherwise, for looking for a fault: `--like-chair` without the marks and without the freeze and
+stress tests, as every image for a chair is; `--i2099-off` without the workaround for TI's advisory i2099. That a core froze because of
+i2099 is suspected, not proven.
+
 **No real motors with a `joystick` image before the dead-man stage was measured with a halted core.** If the core stops, the PWM, enable
 and brake pins keep their last state, and a released brake stays released. Only the external stage then switches the outputs off: it
 waits for edges on `DRV_ARM` and gives up after about 10 ms, by design. A core has stopped in a simulation run, and the

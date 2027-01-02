@@ -8,7 +8,7 @@
 # image <name>  <image id = sha256 of the image config>  <index digest>
 #
 # ardupilot/modules/zephyr is left out on purpose: that gitlink is another, older Zephyr without this board.
-git	ardupilot	https://github.com/perotheia/ardupilot.git	a643bcd98dbd35ee8e95195fa5bae3d1ddf8184d	1
+git	ardupilot	https://github.com/perotheia/ardupilot.git	dc1a2d51c423e4c93b342db10a8f42204ecb2ca4	1
 git	ardupilot/modules/waf	https://github.com/ArduPilot/waf.git	35eadbb64e2052099a853b571e507c33032b392c	1
 git	ardupilot/modules/gtest	https://github.com/ArduPilot/googletest	c5fed93f941865a0e912e9baf46ded713506590a	1
 git	ardupilot/modules/littlefs	https://github.com/ArduPilot/littlefs.git	34be692aafaaf4319a18e415b08aa4332697408b	1

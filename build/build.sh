@@ -18,13 +18,14 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 die() { echo "build: $*" >&2; exit 1; }
 usage() { sed -n '2,/^set /{/^set /!p}' "$0" >&2; exit 2; }
 
-variant='' out='' embed='' i2099off=''
+variant='' out='' embed='' i2099off='' likechair=''
 while [ $# -gt 0 ]; do
     case $1 in
     --variant) variant=${2:-}; shift 2 || usage ;;
     --out) out=${2:-}; shift 2 || usage ;;
     --embed-commit) embed=${2:-}; shift 2 || usage ;;
-    --i2099-off) i2099off=1; shift ;;     # counter-test: the hil image, but the core's deadlock is not worked around
+    --i2099-off) i2099off=1; shift ;;     # counter-test: the hil image without the workaround for advisory i2099
+    --like-chair) likechair=1; shift ;;   # the hil image without marks and without the freeze and stress tests, which no chair's image has
     -*) usage ;;
     *) break ;;
     esac
@@ -56,7 +57,7 @@ for v in imu imu-spi joystick cam-imu bench hil; do
 done
 name=${name:-base}
 
-[ -z "$i2099off" ] || [ "$name" = hil ] || die "--i2099-off is for the hil image alone"
+[ -z "$i2099off$likechair" ] || [ "$name" = hil ] || die "--i2099-off and --like-chair are for the hil image alone"
 
 "$here/fetch.sh" --check "$work"
 
@@ -70,6 +71,10 @@ cp -a --reflink=auto "$work/ardupilot" "$out/src"
 if [ -n "$i2099off" ]; then
     echo CONFIG_SOC_TI_K3_R5F_ERRATUM_I2099_TEST_OFF=y > "$out/src/i2099-off.conf"
     conf="$conf;/ap/i2099-off.conf"
+fi
+if [ -n "$likechair" ]; then
+    printf 'CONFIG_AP_HAL_ZEPHYR_%s=n\n' MARKS FREEZE_TEST > "$out/src/like-chair.conf"
+    conf="$conf;/ap/like-chair.conf"
 fi
 
 args=(--rm --network none --read-only --tmpfs "/tmp:exec" -u "$(id -u):$(id -g)" -w /ap
@@ -104,7 +109,7 @@ grep -qx 'ZEPHYR_BASE:[A-Z]*=/ws/zephyr' "$z/CMakeCache.txt" || die "the build u
 has() { grep -qx "CONFIG_AP_HAL_ZEPHYR_$1" "$z/zephyr/.config"; }
 cap="no duty cap"
 freeze=FREEZE-TEST-NOT-FOR-A-CHAIR            # Freeze.cpp prints it: a packet can freeze the core
-grep -qx CONFIG_SOC_TI_K3_R5F_ERRATUM_I2099=y "$z/zephyr/.config" || die "variant $name without the workaround for the core's deadlock (i2099)"
+grep -qx CONFIG_SOC_TI_K3_R5F_ERRATUM_I2099=y "$z/zephyr/.config" || die "variant $name without the workaround for advisory i2099"
 if [ -n "$i2099off" ]; then
     grep -qx CONFIG_SOC_TI_K3_R5F_ERRATUM_I2099_TEST_OFF=y "$z/zephyr/.config" || die "the workaround is not off"
 else
@@ -117,7 +122,11 @@ if [ "$name" = hil ]; then
     ! has MOTOR_BRIDGE=y || die "variant hil contains the motor bridge's pins"
     has SIM_MOTORS=y || die "variant hil does not test the brake and stop rules: no simulated motors"
     has SIM_STICK=y && has FORCE_JOYSTICK=y || die "variant hil without the joystick's receiver on a simulated stick"
-    has FREEZE_TEST=y && grep -qa "$freeze" "$z/zephyr/zephyr.elf" || die "variant hil cannot prove its watchdog"
+    if [ -n "$likechair" ]; then
+        ! has FREEZE_TEST=y && ! has MARKS=y && ! grep -qa "$freeze" "$z/zephyr/zephyr.elf" || die "there are marks or tests in it"
+    else
+        has FREEZE_TEST=y && grep -qa "$freeze" "$z/zephyr/zephyr.elf" || die "variant hil cannot prove its watchdog"
+    fi
     grep -qa "$sim_stick" "$z/zephyr/zephyr.elf" || die "variant hil does not say that its stick is simulated"
     note="simulation: brake and stop rules on simulated motors, no code for the pins; motor PWM pins held low, enable/brake/arm pins are inputs"
 else
@@ -139,6 +148,7 @@ if [ -n "$i2099off" ]; then
     name=hil-i2099off
     note="COUNTER-TEST, THE CORE MAY HANG AT ANY MOMENT: $note"
 fi
+[ -z "$likechair" ] || name=$name-likechair
 elf=ardurover-ai64-main_r5f1_0-$name.elf
 cp "$z/zephyr/zephyr.elf" "$out/$elf"
 cp "$z/zephyr/.config" "$out/$name.config"
