@@ -96,17 +96,22 @@ grep -qx 'ZEPHYR_BASE:[A-Z]*=/ws/zephyr' "$z/CMakeCache.txt" || die "the build u
 # The image must be what its name says.
 has() { grep -qx "CONFIG_AP_HAL_ZEPHYR_$1" "$z/zephyr/.config"; }
 cap="no duty cap"
+freeze=FREEZE-TEST-NOT-FOR-A-CHAIR            # Freeze.cpp prints it: a packet can freeze the core
+has WATCHDOG=y || die "variant $name without the watchdog of the core"
 sim_stick=SIMULATED-STICK-NOT-FOR-A-CHAIR    # JoystickSimPins.h prints it: a stick that a program on Linux can move
 if [ "$name" = hil ]; then
     has HIL=y || die "variant hil without the simulated chair"
     ! has MOTOR_BRIDGE=y || die "variant hil contains the motor bridge's pins"
     has SIM_MOTORS=y || die "variant hil does not test the brake and stop rules: no simulated motors"
     has SIM_STICK=y && has FORCE_JOYSTICK=y || die "variant hil without the joystick's receiver on a simulated stick"
+    has FREEZE_TEST=y && grep -qa "$freeze" "$z/zephyr/zephyr.elf" || die "variant hil cannot prove its watchdog"
     grep -qa "$sim_stick" "$z/zephyr/zephyr.elf" || die "variant hil does not say that its stick is simulated"
     note="simulation: brake and stop rules on simulated motors, no code for the pins; motor PWM pins held low, enable/brake/arm pins are inputs"
 else
     has MOTOR_BRIDGE=y || die "variant $name has no motor bridge"
     ! has HIL=y || die "variant $name contains the simulated chair"
+    ! has FREEZE_TEST=y && ! grep -qa "$freeze" "$z/zephyr/zephyr.elf" || die "variant $name can be frozen by a packet"
+    ! has MARKS=y || die "variant $name contains the marks of a test image"
     ! has SIM_STICK=y && ! grep -qa "$sim_stick" "$z/zephyr/zephyr.elf" || die "variant $name contains the simulated stick"
     if [[ $name == *bench ]]; then
         has MB_DUTY_CAP=2500 || die "variant $name without the 25 % duty cap"
