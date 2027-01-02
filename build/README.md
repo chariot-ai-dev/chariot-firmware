@@ -10,7 +10,7 @@ The variants differ in safety: some can move the chair. A person picks the varia
 
 | Variant | Motors | Use |
 |---|---|---|
-| `hil` | The rules of the motor bridge (parking brake, stops, timeouts) on simulated motors, **no code for the pins**. Zephyr still sets up the motor pins: [below](#pins-in-the-hil-image). The chair is simulated inside the firmware | simulation on the board |
+| `hil` | The rules of the motor bridge (parking brake, stops, timeouts) on simulated motors, **no code for the pins**. Zephyr still sets up the motor pins: [below](#pins-in-the-hil-image). The chair is simulated inside the firmware, and so is the rider's stick: a test on Linux moves it over RPMsg `sim-state`, and the receiver's real code reads it | simulation on the board |
 | `imu,imu-spi,joystick,cam-imu,bench` | **Drives the motors, duty capped at 25 %.** Arms on mock sensors if no real IMU answers | the bench session, under its procedure only |
 | any set without `bench`, e.g. `imu,joystick` | **Drives the motors with no duty cap** | none approved |
 | `base` | **Contains the motor bridge with no duty cap.** Mock sensors block arming | none approved |
